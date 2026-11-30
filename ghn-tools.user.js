@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN Tools — Miễn Phạt Check-in + Nghỉ Việc Hàng Loạt
 // @namespace    https://noibo.ghn.vn/
-// @version      3.2.0
+// @version      3.2.1
 // @description  Gộp 2 tool: (1) Miễn phạt check-in hàng loạt, (2) Nghỉ việc hàng loạt. Token dùng chung, bắt token từ request của trang. Nghỉ việc có địa chỉ nhận hồ sơ mặc định (lưu 1 lần).
 // @author       GHN Tool
 // @match        https://noibo.ghn.vn/*
@@ -19,7 +19,7 @@
 // ==/UserScript==
 
 /*
- * THAY ĐỔI v3.2.0
+ * THAY ĐỔI v3.2.1
  * - Sửa lỗi HTTP 401: noibo lưu 5 token (token, token_internal, token_hrm, token-crm, token_ghn_ticket);
  *   đã kiểm chứng CHỈ localStorage['token'] được eForm chấp nhận → tool chỉ dùng khoá này, bỏ đoán/dán tay.
  *   Badge chỉ "Sẵn sàng" khi eForm trả OK và tài khoản đăng nhập tra được trên hệ thống.
@@ -437,7 +437,7 @@
   whenBody(() => {
     // Còn script cũ đang chạy → trùng ID DOM, có thể tạo phiếu 2 lần
     if (document.getElementById('ghn-fab') || document.getElementById('ghn-nv-fab')) {
-      alert('⚠️ GHN Tools v3.2.0: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.2.0", rồi tải lại trang.');
+      alert('⚠️ GHN Tools v3.2.1: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.2.1", rồi tải lại trang.');
       return;
     }
     GM_addStyle(CSS);
@@ -463,7 +463,7 @@
     hub.id = 'ghn-hub';
     hub.innerHTML = `
       <div id="ghn-hub-menu" role="menu" aria-label="Trợ năng GHN">
-        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.2.0</div>
+        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.2.1</div>
         <div class="ghn-hub-tok" id="ghn-hub-tok">🔑 Đang kiểm tra token...</div>
         ${FEATURES.map((f, i) => `
           <button class="ghn-hub-item" role="menuitem" data-i="${i}">
@@ -526,7 +526,7 @@
           <div class="gh-logo">GHN</div>
           <div>
             <div class="gh-title">Miễn Phạt Check-in Hàng Loạt</div>
-            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.2.0</b> · tự kiểm tra tên NV khi thêm</div>
+            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.2.1</b> · tự kiểm tra tên NV khi thêm</div>
           </div>
           <button class="gh-x" id="gh-close">✕</button>
         </div>
@@ -940,7 +940,7 @@
     // ─── SỔ ĐỊA CHỈ NHẬN HỒ SƠ (nhiều địa chỉ, lưu GM_setValue, dùng mãi về sau) ───
     // Cấu trúc: { list:[{id,name,receiver,phone,street,ward,district,province}], defaultId, autoFill }
     const BOOK_KEY = 'ghn_nv_addr_book_v2';
-    const OLD_KEY  = 'ghn_nv_default_addr_v1';   // bản v3.2.0 chỉ lưu 1 địa chỉ → tự chuyển sang sổ
+    const OLD_KEY  = 'ghn_nv_default_addr_v1';   // bản v3.2.1 chỉ lưu 1 địa chỉ → tự chuyển sang sổ
     const DEF_FIELDS = [
       ['receiver', 'Tên người nhận hồ sơ', 'VD: Phan Văn Quân'],
       ['phone', 'SĐT nhận hồ sơ', 'VD: 0901234567'],
@@ -973,7 +973,7 @@
       let b = gmGet(BOOK_KEY);
       if (!b || !Array.isArray(b.list)) {
         b = { list: [], defaultId: '', autoFill: true };
-        const old = gmGet(OLD_KEY);                       // chuyển địa chỉ cũ (v3.2.0) vào sổ
+        const old = gmGet(OLD_KEY);                       // chuyển địa chỉ cũ (v3.2.1) vào sổ
         if (old && !addrMissing(old).length) {
           const a = Object.assign({ id: newAddrId(), name: 'Địa chỉ mặc định' }, pickAddrFields(old));
           b.list.push(a); b.defaultId = a.id; b.autoFill = old.enabled !== false;
@@ -1010,7 +1010,7 @@
           <div class="nv-logo">NV</div>
           <div>
             <div class="nv-title">Nghỉ Việc Hàng Loạt</div>
-            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.2.0</b></div>
+            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.2.1</b></div>
           </div>
           <button class="nv-x" id="nv-close">✕</button>
         </div>
