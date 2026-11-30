@@ -21,17 +21,12 @@ Script **tự cập nhật** khi có bản mới (Tampermonkey kiểm tra địn
 
 1. Đăng nhập `noibo.ghn.vn` → vào **mục Form** (mở 1 phiếu bất kỳ) để tool bắt được token.
 2. Bấm nút tròn **✚ Trợ năng** góc phải dưới → chọn tính năng.
-3. Dòng trạng thái trên menu: 🔑 xanh = sẵn sàng · ⛔ đỏ = chưa đăng nhập mục Form.
+3. Dòng trạng thái trên menu: ✅ Sẵn sàng · ⛔ chưa đăng nhập mục Form / token hết hạn.
+4. Mục **👤 Người dùng**: tool tự nhận hoặc nhập Mã NV của bạn. Tool **chỉ tạo phiếu cho NV thuộc quyền quản lý** (bạn nằm trong chuỗi cấp trên, trực tiếp hoặc gián tiếp); NV ngoài quyền bị từ chối.
 
 ### Nghỉ việc — chỉ cần dán ID
-```
-Lý do nghỉ việc: Nghỉ việc cá nhân
-Ngày làm việc cuối cùng: 30/11/2026
-
-3154337
-3170944
-2038443 25/11/2026
-```
+Phía trên ghi chung `Lý do nghỉ việc: ...` và `Ngày làm việc cuối cùng: dd/mm/yyyy`, bên dưới mỗi dòng 1 mã NV (có thể kèm ngày riêng sau mã).
+Chọn **Người tạo** (Quản lý trực tiếp / Nhân viên) bằng nút chọn trên giao diện.
 Tool tự lấy tên, đơn vị, chức danh, ngày vào làm (thẻ có nhãn *tên từ hệ thống* để soát lại).
 Có thể copy thẳng từ Excel: `ID <Tab> Họ tên <Tab> Ngày cuối`.
 
