@@ -20,12 +20,15 @@
 
 /*
  * THAY ĐỔI v3.2.0
- * - Sửa lỗi HTTP 401 khi lọc: token bắt từ request dịch vụ khác của trang không dùng được cho eForm.
- *   Nay ưu tiên token của request /eform/, gặp 401 tự thử token khác; badge chỉ "Sẵn sàng" khi API eForm trả OK.
- * - Mục 👤 Người dùng (tự nhận hoặc nhập Mã NV): chỉ tạo phiếu cho NV mà bạn nằm trong chuỗi cấp trên
- *   (trực tiếp hoặc gián tiếp, tối đa 8 cấp). NV ngoài quyền / chính mình → từ chối. Áp dụng cả 2 tool.
- * - Nghỉ việc: nút chọn Người tạo (Quản lý trực tiếp / Nhân viên, nhớ lựa chọn). Bỏ khung hướng dẫn, bỏ mẫu dữ liệu có ID.
- * - Cấu hình form lỗi → báo 1 lần, không rải lỗi lên từng NV.
+ * - Sửa lỗi HTTP 401: noibo lưu 5 token (token, token_internal, token_hrm, token-crm, token_ghn_ticket);
+ *   đã kiểm chứng CHỈ localStorage['token'] được eForm chấp nhận → tool chỉ dùng khoá này, bỏ đoán/dán tay.
+ *   Badge chỉ "Sẵn sàng" khi eForm trả OK và tài khoản đăng nhập tra được trên hệ thống.
+ * - Người dùng lấy cố định từ phiên đăng nhập (localStorage['user'].user_id), KHÔNG sửa được trong tool.
+ * - CHỈ tạo phiếu cho CẤP DƯỚI TRỰC TIẾP (cấp trên trực tiếp của NV = người dùng). Gián tiếp / chính mình → từ chối.
+ *   Kiểm khi lọc và kiểm lại ngay trước khi tạo từng phiếu. Áp dụng cả 2 tool.
+ * - Nghỉ việc: chỉ cần dán ID; luôn hiện tên NV. Không ghi ngày → bắt đầu nghỉ = hôm nay.
+ *   Lý do / ngày / địa chỉ sửa ngay trên từng thẻ, hoặc áp dụng cho tất cả NV hợp lệ.
+ * - Nút chọn Người tạo (Quản lý trực tiếp / Nhân viên). Bỏ khung hướng dẫn và mẫu dữ liệu có ID.
  *
  * THAY ĐỔI v3.1.0
  * - Nghỉ việc: "Địa chỉ mặc định" → SỔ ĐỊA CHỈ (lưu nhiều địa chỉ, ⭐ 1 địa chỉ mặc định).
@@ -69,168 +72,47 @@
   const TOKEN_FIELDS = ['token', 'access_token', 'accessToken', 'auth_token', 'authToken', 'x-token'];
 
   // ─── TOKEN ──────────────────────────────────────────────────────────────────
-  // sniffedEform: token trong request tới /eform/ hoặc /file/ (đúng hệ thống tool gọi) — ưu tiên nhất
-  // sniffedOther: token trong request tới dịch vụ khác của gateway — có thể KHÔNG dùng được cho eForm
-  // good: token đã gọi API eForm thành công · bad: token đã bị 401/403 → bỏ qua
-  const TOKEN = { manual: null, sniffedEform: null, sniffedOther: null, good: null, bad: new Set(), state: 'unknown' };
+  // noibo lưu nhiều token (token, token_internal, token_hrm, token-crm, token_ghn_ticket).
+  // Đã kiểm chứng trên phiên thật: CHỈ localStorage['token'] được eForm chấp nhận, các token khác → 401.
+  // → Tool chỉ dùng đúng khoá này. Không đoán, không dán tay.
+  const TOKEN_KEY = 'token';
+  const USER_KEY  = 'user';
+  const TOKEN = { state: 'unknown', checkedFor: null };   // state: unknown | checking | ok | fail | error | none
   const tokenListeners = [];
   let _lastTok = null;
+  let _lastMe = null;
 
   function onTokenChange(fn) { tokenListeners.push(fn); }
+  function readLS(k) { try { return (W.localStorage || localStorage).getItem(k); } catch (e) { return null; } }
+  function tok() {
+    const v = String(readLS(TOKEN_KEY) || '').trim().replace(/^"+|"+$/g, '');
+    return UUID_RE.test(v) ? v : null;
+  }
+  function maskTok(t) { return t ? t.slice(0, 6) + '…' + t.slice(-4) : ''; }
+
+  // Phát hiện đổi token / đổi tài khoản (đăng nhập lại, tab khác đăng nhập)
   function fireTokenChange() {
     const t = tok();
-    if (t === _lastTok) return;
-    _lastTok = t;
+    const me = getMe();
+    const meKey = me ? me.code : null;
+    if (t === _lastTok && meKey === _lastMe) return;
+    const userChanged = meKey !== _lastMe;
+    _lastTok = t; _lastMe = meKey;
+    TOKEN.state = t ? 'unknown' : 'none';
+    TOKEN.checkedFor = null;
+    _mgrCache.clear();
     tokenListeners.forEach(fn => { try { fn(t); } catch (e) { console.warn('[GHN Tools]', e); } });
+    if (userChanged) meListeners.forEach(fn => { try { fn(me); } catch (e) { /* bỏ qua */ } });
   }
-
-  // Chuẩn hoá giá trị token: decode URI, bỏ ngoặc kép, bỏ "Bearer "
-  function cleanTok(v) {
-    if (v == null) return '';
-    let s = String(v).trim();
-    try { s = decodeURIComponent(s); } catch (e) { /* giữ nguyên */ }
-    return s.replace(/^"+|"+$/g, '').replace(/^Bearer\s+/i, '').trim();
-  }
-
-  // Ghi nhận token từ header request của chính trang noibo
-  function onSniff(name, value, url) {
-    if (!name) return;
-    const n = String(name).toLowerCase();
-    const isGw = url ? GATEWAY_RE.test(url) : false;
-    // header `token`: nhận khi gửi tới gateway hoặc chưa rõ URL; `authorization`: chỉ nhận khi gửi tới gateway
-    if (!((n === 'token' && (isGw || !url)) || (n === 'authorization' && isGw))) return;
-    const v = cleanTok(value);
-    if (v.length < 16) return;
-    const isEform = /\/(eform|file)\//i.test(url || '');
-    const slot = isEform ? 'sniffedEform' : 'sniffedOther';
-    if (v !== TOKEN[slot]) {
-      TOKEN[slot] = v;
-      TOKEN.bad.delete(v);               // token mới từ trang → cho thử lại
-      if (isEform) TOKEN.good = v;       // trang eForm đang dùng token này → coi là đúng
-      fireTokenChange();
-    }
-  }
-
-  function sniffHeaders(h, url) {
-    if (!h) return;
-    if (typeof h.forEach === 'function' && typeof h.get === 'function') { h.forEach((v, k) => onSniff(k, v, url)); return; }
-    if (Array.isArray(h)) { h.forEach(p => p && onSniff(p[0], p[1], url)); return; }
-    if (typeof h === 'object') for (const k of Object.keys(h)) onSniff(k, h[k], url);
-  }
-
-  // Firefox (Violentmonkey/Greasemonkey) cần exportFunction để gắn hàm vào trang
-  function expose(fn) { return typeof exportFunction === 'function' ? exportFunction(fn, W) : fn; }
-
-  // Hook XHR + fetch của trang để đọc header token (chạy ở document-start → bắt cả request đầu tiên)
-  function installSniffer() {
-    try {
-      const XP = W.XMLHttpRequest && W.XMLHttpRequest.prototype;
-      if (XP && !XP.__ghnHooked) {
-        const oOpen = XP.open, oSet = XP.setRequestHeader;
-        XP.open = expose(function (method, url) {
-          try { this.__ghnUrl = String(url || ''); } catch (e) { /* bỏ qua */ }
-          return oOpen.apply(this, arguments);
-        });
-        XP.setRequestHeader = expose(function (name, value) {
-          try { onSniff(name, value, this.__ghnUrl); } catch (e) { /* bỏ qua */ }
-          return oSet.apply(this, arguments);
-        });
-        XP.__ghnHooked = true;
-      }
-    } catch (e) { console.warn('[GHN Tools] hook XHR lỗi', e); }
-    try {
-      if (typeof W.fetch === 'function' && !W.fetch.__ghnHooked) {
-        const oFetch = W.fetch;
-        const f = expose(function (input, init) {
-          try {
-            const url = typeof input === 'string' ? input : (input && input.url) || '';
-            if (init && init.headers) sniffHeaders(init.headers, url);
-            if (input && typeof input === 'object' && input.headers) sniffHeaders(input.headers, url);
-          } catch (e) { /* bỏ qua */ }
-          return oFetch.apply(this, arguments);
-        });
-        f.__ghnHooked = true;
-        W.fetch = f;
-      }
-    } catch (e) { console.warn('[GHN Tools] hook fetch lỗi', e); }
-  }
-  installSniffer();
-
-  // Đọc JSON lồng nhau (VD redux-persist lưu chuỗi JSON trong JSON), chỉ theo field tên token/auth
-  function scanJsonForToken(v, depth) {
-    if (v == null || depth > 4) return null;
-    if (typeof v === 'string') {
-      const s = cleanTok(v);
-      if (UUID_RE.test(s)) return s;
-      const t = v.trim();
-      if (t[0] === '{' || t[0] === '[' || t[0] === '"') {
-        try { return scanJsonForToken(JSON.parse(t), depth + 1); } catch (e) { return null; }
-      }
-      return null;
-    }
-    if (typeof v !== 'object') return null;
-    for (const f of TOKEN_FIELDS) {
-      if (v[f] != null) { const r = scanJsonForToken(v[f], depth + 1); if (r) return r; }
-    }
-    for (const k of Object.keys(v)) {
-      const val = v[k];
-      if (/token|auth/i.test(k) || (val && typeof val === 'object') || (typeof val === 'string' && /^[{\[]/.test(val.trim()))) {
-        const r = scanJsonForToken(val, depth + 1);
-        if (r) return r;
-      }
-    }
-    return null;
-  }
-
-  // Quét storage + cookie → TẤT CẢ ứng viên, theo độ tin cậy: key token/auth > JSON có field token > UUID trần (đoán)
-  function scanStoredTokens() {
-    const out = [];
-    const stores = [];
-    try { stores.push(W.sessionStorage || sessionStorage); } catch (e) { /* bị chặn */ }
-    try { stores.push(W.localStorage || localStorage); } catch (e) { /* bị chặn */ }
-    let cookies = [];
-    try {
-      cookies = document.cookie.split(';').map(p => {
-        const i = p.indexOf('=');
-        return i < 0 ? null : [p.slice(0, i).trim(), p.slice(i + 1).trim()];
-      }).filter(Boolean);
-    } catch (e) { /* bỏ qua */ }
-    const each = fn => { for (const st of stores) for (let i = 0; i < st.length; i++) { const k = st.key(i); fn(k, st.getItem(k)); } };
-
-    each((k, v) => { if (/token|auth/i.test(k)) { const r = scanJsonForToken(v, 0); if (r) out.push({ value: r, source: 'storage: ' + k }); } });
-    for (const [k, v] of cookies) if (/token|auth/i.test(k) && UUID_RE.test(cleanTok(v))) out.push({ value: cleanTok(v), source: 'cookie: ' + k });
-    each((k, v) => { if (v && /^[{\[]/.test(v.trim())) { const r = scanJsonForToken(v, 0); if (r) out.push({ value: r, source: 'storage: ' + k }); } });
-    each((k, v) => { const c = cleanTok(v); if (UUID_RE.test(c)) out.push({ value: c, source: 'storage (đoán): ' + k, guess: true }); });
-    for (const [k, v] of cookies) if (UUID_RE.test(cleanTok(v))) out.push({ value: cleanTok(v), source: 'cookie (đoán): ' + k, guess: true });
-    return out;
-  }
-
-  // Danh sách token sẽ thử, đã bỏ token bị 401 và trùng lặp
-  function tokenCandidates() {
-    const list = [];
-    const seen = new Set();
-    const push = (value, source, guess) => {
-      if (!value || seen.has(value) || TOKEN.bad.has(value)) return;
-      seen.add(value); list.push({ value, source, guess: !!guess });
-    };
-    push(TOKEN.manual, 'dán thủ công');
-    push(TOKEN.good, 'đã xác thực');
-    push(TOKEN.sniffedEform, 'request eForm của trang');
-    push(TOKEN.sniffedOther, 'request khác của trang');
-    for (const c of scanStoredTokens()) push(c.value, c.source, c.guess);
-    return list;
-  }
-  function tokenInfo() { return tokenCandidates()[0] || null; }
-  function tok() { const i = tokenInfo(); return i ? i.value : null; }
-  function maskTok(t) { return t ? t.slice(0, 6) + '…' + t.slice(-4) : ''; }
+  W.addEventListener('storage', e => { if (e.key === TOKEN_KEY || e.key === USER_KEY) fireTokenChange(); });
 
   // ─── HTTP ───────────────────────────────────────────────────────────────────
   const AUTH_FAIL = r => r && (r.__http === 401 || r.__http === 403 || r.code === 401 || r.code === 403);
 
-  function rawRequest(opts, token) {
+  function rawRequest(opts) {
     return new Promise((resolve, reject) => {
       const h = Object.assign({}, opts.headers || {});
-      if (token) h.token = token;
+      const t = tok(); if (t) h.token = t;
       GM_xmlhttpRequest({
         method: opts.method, url: opts.url, headers: h, data: opts.data,
         timeout: opts.timeout || 20000,
@@ -246,25 +128,15 @@
       });
     });
   }
-
-  // Gặp 401/403 → đánh dấu token hỏng, tự thử token ứng viên kế tiếp (tối đa 6 lần)
   async function authedRequest(opts) {
-    for (let i = 0; i < 6; i++) {
-      const t = tok();
-      const r = await rawRequest(opts, t);
-      if (AUTH_FAIL(r) && t) {
-        TOKEN.bad.add(t);
-        if (TOKEN.good === t) TOKEN.good = null;
-        if (tok()) continue;                       // còn token khác → thử tiếp
-        setTokenState('fail');
-        return { code: r.__http || r.code, message: 'Token hết hạn hoặc không hợp lệ — vào mục Form trên noibo (mở 1 phiếu) để đăng nhập lại, rồi bấm "Kiểm tra lại"' };
-      }
-      if (t && r.__http >= 200 && r.__http < 300) { TOKEN.good = t; setTokenState('ok'); }
-      return r;
+    if (!tok()) { setTokenState('none'); return { code: 401, message: 'Chưa đăng nhập noibo' }; }
+    const r = await rawRequest(opts);
+    if (AUTH_FAIL(r)) {
+      setTokenState('fail');
+      return { code: r.__http || r.code, message: 'Phiên đăng nhập hết hạn — đăng nhập lại noibo.ghn.vn rồi bấm "Kiểm tra lại"' };
     }
-    return { code: 401, message: 'Không có token hợp lệ' };
+    return r;
   }
-
   function gmFetch(method, url, body, timeout) {
     return authedRequest({ method, url, timeout, headers: { 'Content-Type': 'application/json' }, data: body ? JSON.stringify(body) : null });
   }
@@ -272,31 +144,34 @@
     return authedRequest({ method: 'POST', url, timeout: 30000, data: formData });
   }
 
-  // Xác thực token bằng 1 lệnh chỉ-đọc (lấy cấu hình form Nghỉ việc) — chỉ báo "Sẵn sàng" khi API trả OK
+  // Xác thực: token gọi được eForm VÀ mã người dùng của phiên tồn tại trên hệ thống → mới "Sẵn sàng"
   let _verifying = null;
   function setTokenState(st) {
     if (TOKEN.state === st) return;
     TOKEN.state = st;
     tokenListeners.forEach(fn => { try { fn(tok()); } catch (e) { /* bỏ qua */ } });
   }
+  function isReady() { return TOKEN.state === 'ok' && TOKEN.checkedFor === tok() + '|' + ((getMe() || {}).code || ''); }
   function verifyToken(force) {
-    if (!tok()) { setTokenState('none'); return Promise.resolve(false); }
-    if (!force && TOKEN.state === 'ok' && TOKEN.good === tok()) return Promise.resolve(true);
+    fireTokenChange();
+    if (!tok() || !getMe()) { setTokenState('none'); return Promise.resolve(false); }
+    if (!force && isReady()) return Promise.resolve(true);
     if (_verifying) return _verifying;
     setTokenState('checking');
-    _verifying = rawFlowCheck().finally(() => { _verifying = null; });
+    _verifying = (async () => {
+      const key = tok() + '|' + getMe().code;
+      try {
+        const r = await gmFetch('POST', BASE + '/property/all', { flow_id: '652fbcb7abc9f3fa1e0f3af4' });
+        if (!r || r.code !== 200) { setTokenState(AUTH_FAIL(r) ? 'fail' : 'error'); return false; }
+        const emp = await lookupEmp(getMe().code);
+        if (!emp) { setTokenState('nouser'); return false; }
+        TOKEN.checkedFor = key;
+        setTokenState('ok');
+        return true;
+      } catch (e) { setTokenState('error'); return false; }
+    })().finally(() => { _verifying = null; });
     return _verifying;
   }
-  async function rawFlowCheck() {
-    try {
-      const r = await gmFetch('POST', BASE + '/property/all', { flow_id: '652fbcb7abc9f3fa1e0f3af4' });
-      const ok = r && r.code === 200;
-      setTokenState(ok ? 'ok' : (AUTH_FAIL(r) || !tok() ? 'fail' : 'error'));
-      return ok;
-    } catch (e) { setTokenState('error'); return false; }
-  }
-  // Có token mới (trang vừa gửi request / dán tay) → tự kiểm tra lại
-  onTokenChange(t => { if (t && TOKEN.state !== 'checking' && !(TOKEN.state === 'ok' && TOKEN.good === t)) setTimeout(() => verifyToken(), 50); });
 
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -317,25 +192,18 @@
   // ─── TOKEN BADGE (dùng chung cho 2 panel, prefix 'gh' / 'nv') ───────────────
   function tokenBlockHtml(p) {
     return `
-      <div id="${p}-tok-section">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <div id="${p}-tok-badge" class="ght-badge"><span id="${p}-tok-ico">⏳</span><span id="${p}-tok-badge-txt">Đang kiểm tra quyền...</span></div>
-          <button id="${p}-tok-btn" class="ght-mini">🔍 Kiểm tra lại</button>
-          <button id="${p}-tok-edit" class="ght-mini">✏️ Dán token</button>
-        </div>
-        <div id="${p}-tok-manual" style="display:none;margin-top:8px;">
-          <input id="${p}-tok" class="ght-inp" style="font-family:monospace;font-size:12px;" placeholder="Dán token thủ công (để trống = dùng token tự bắt)" />
-          <div style="font-size:11px;color:#888;margin-top:4px;">Chưa có token = chưa đăng nhập mục Form: vào noibo → mục Form/eForm, mở 1 phiếu bất kỳ → tool tự bắt token (không cần F5).</div>
-        </div>
+      <div id="${p}-tok-section" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div id="${p}-tok-badge" class="ght-badge"><span id="${p}-tok-ico">⏳</span><span id="${p}-tok-badge-txt">Đang kiểm tra quyền...</span></div>
+        <button id="${p}-tok-btn" class="ght-mini">🔍 Kiểm tra lại</button>
       </div>`;
   }
 
   // Trạng thái hiển thị dùng chung cho badge panel + menu Trợ năng
   function tokenView() {
-    const info = tokenInfo();
-    if (!info) return { cls: 'bad', icon: '⛔', text: 'Chưa đăng nhập mục Form — vào noibo → Form, mở 1 phiếu bất kỳ' };
-    if (TOKEN.state === 'ok' && TOKEN.good === info.value) return { cls: 'ok', icon: '✅', text: 'Sẵn sàng', title: 'Token ' + maskTok(info.value) + ' · ' + info.source };
-    if (TOKEN.state === 'fail') return { cls: 'bad', icon: '⛔', text: 'Token hết hạn — vào mục Form trên noibo để đăng nhập lại' };
+    if (!tok() || !getMe()) return { cls: 'bad', icon: '⛔', text: 'Chưa đăng nhập noibo.ghn.vn' };
+    if (isReady()) return { cls: 'ok', icon: '✅', text: 'Sẵn sàng' };
+    if (TOKEN.state === 'fail') return { cls: 'bad', icon: '⛔', text: 'Phiên đăng nhập hết hạn — đăng nhập lại noibo' };
+    if (TOKEN.state === 'nouser') return { cls: 'bad', icon: '⛔', text: 'Không xác minh được tài khoản đăng nhập' };
     if (TOKEN.state === 'error') return { cls: 'warn', icon: '⚠️', text: 'Không kiểm tra được (mạng) — bấm Kiểm tra lại' };
     return { cls: 'warn', icon: '⏳', text: 'Đang kiểm tra quyền...' };
   }
@@ -345,42 +213,28 @@
     const v = tokenView();
     const col = { ok: ['#f0fdf4', '#86efac', '#16a34a'], warn: ['#fffbeb', '#fcd34d', '#92400e'], bad: ['#fff5f5', '#fca5a5', '#dc2626'] }[v.cls];
     badge.style.background = col[0]; badge.style.borderColor = col[1]; badge.style.color = col[2];
-    badge.title = v.title || '';
     document.getElementById(p + '-tok-ico').textContent = v.icon;
     document.getElementById(p + '-tok-badge-txt').textContent = v.text;
-    if (v.cls === 'bad') document.getElementById(p + '-tok-manual').style.display = 'block';
   }
 
   function bindTokenBlock(p) {
-    // Kiểm tra lại: cho thử lại cả token từng bị loại (có thể anh vừa đăng nhập lại)
-    document.getElementById(p + '-tok-btn').addEventListener('click', () => { TOKEN.bad.clear(); fireTokenChange(); verifyToken(true); renderTokenBadge(p); });
-    document.getElementById(p + '-tok-edit').addEventListener('click', () => {
-      const m = document.getElementById(p + '-tok-manual');
-      m.style.display = m.style.display === 'none' ? 'block' : 'none';
-    });
-    document.getElementById(p + '-tok').addEventListener('input', e => {
-      TOKEN.manual = cleanTok(e.target.value) || null;
-      if (TOKEN.manual) TOKEN.bad.delete(TOKEN.manual);
-      // đồng bộ ô token của panel còn lại
-      const other = document.getElementById((p === 'gh' ? 'nv' : 'gh') + '-tok');
-      if (other) other.value = e.target.value;
-      fireTokenChange();
-      renderTokenBadge('gh'); renderTokenBadge('nv');
-    });
+    document.getElementById(p + '-tok-btn').addEventListener('click', () => { verifyToken(true); renderTokenBadge(p); });
     onTokenChange(() => renderTokenBadge(p));
   }
 
   // ─── NGƯỜI DÙNG HIỆN TẠI + KIỂM TRA QUYỀN QUẢN LÝ ─────────────────────────────
-  // Chỉ cho tạo phiếu với NV mà người dùng nằm trong chuỗi cấp trên (trực tiếp hoặc gián tiếp).
-  // Chuỗi cấp trên tra qua trường "Cấp trên trực tiếp" của form Miễn phạt (manager_by_employee_id).
+  // Người dùng = localStorage['user'] của noibo (ghi cùng lúc với token khi đăng nhập). KHÔNG cho sửa trong tool.
+  // Chỉ cho tạo phiếu với NV có "Cấp trên trực tiếp" = người dùng. Cấp gián tiếp, chính mình → từ chối.
   const MP_REF = { flow: '6901874f5d02ea43ed40d0fd', section: '6901874fa1ab3f91b4b8beab', refProp: '6901878fa1ab3f91b4b8bead' };
-  const ME_KEY = 'ghn_me_v1';
-  const MAX_MGR_LEVELS = 8;
   const meListeners = [];
-  function gmGetJson(k) { try { const v = GM_getValue(k, null); return typeof v === 'string' ? JSON.parse(v) : v; } catch (e) { return null; } }
-  function gmSetJson(k, o) { try { GM_setValue(k, JSON.stringify(o)); } catch (e) { /* bỏ qua */ } }
-  function getMe() { return gmGetJson(ME_KEY); }                         // { code, name, auto }
-  function setMe(me) { gmSetJson(ME_KEY, me); _mgrCache.clear(); meListeners.forEach(fn => { try { fn(me); } catch (e) { /* bỏ qua */ } }); }
+  function getMe() {
+    try {
+      const u = JSON.parse(readLS(USER_KEY) || 'null');
+      const code = u && u.user_id != null ? String(u.user_id).trim() : '';
+      if (!/^\d{5,10}$/.test(code)) return null;
+      return { code, name: String(u.full_name || '').trim() };
+    } catch (e) { return null; }
+  }
 
   // Tra 1 mã NV (khớp chính xác) → { code, name }
   async function lookupEmp(code) {
@@ -393,27 +247,6 @@
     const hit = pickList(res).find(e => String(e.code != null ? e.code : e.employee_id || '').trim() === id);
     if (!hit) return null;
     return { code: id, name: empName(hit).replace(new RegExp('^' + id + '\\s*-\\s*'), '').trim() };
-  }
-
-  // Thử đoán mã NV đang đăng nhập từ storage của trang (object có mã 5–10 số + họ tên)
-  function detectMeFromStorage() {
-    const CODE_F = ['employee_id', 'employeeId', 'employee_code', 'employeeCode', 'staff_id', 'staffId', 'user_id', 'userId', 'code'];
-    const NAME_F = ['full_name', 'fullName', 'fullname', 'employee_name', 'employeeName', 'name', 'display_name'];
-    const found = [];
-    const walk = (o, depth, key) => {
-      if (!o || depth > 5) return;
-      if (typeof o === 'string') { const t = o.trim(); if (/^[{\[]/.test(t)) { try { walk(JSON.parse(t), depth + 1, key); } catch (e) { /* bỏ qua */ } } return; }
-      if (typeof o !== 'object') return;
-      const c = CODE_F.map(f => o[f]).find(v => v != null && /^\d{5,10}$/.test(String(v).trim()));
-      const n = NAME_F.map(f => o[f]).find(v => typeof v === 'string' && /[a-zA-ZÀ-ỹ]{2,}\s+[a-zA-ZÀ-ỹ]/.test(v));
-      if (c && n) found.push({ code: String(c).trim(), name: n.trim(), score: /user|profile|account|me|auth|info/i.test(key) ? 2 : 1 });
-      for (const k of Object.keys(o)) if (o[k] && (typeof o[k] === 'object' || typeof o[k] === 'string')) walk(o[k], depth + 1, key);
-    };
-    for (const st of [W.localStorage, W.sessionStorage]) {
-      try { for (let i = 0; i < st.length; i++) { const k = st.key(i); walk(st.getItem(k), 0, k); } } catch (e) { /* bỏ qua */ }
-    }
-    found.sort((a, b) => b.score - a.score);
-    return found[0] || null;
   }
 
   const _mgrCache = new Map();
@@ -431,85 +264,35 @@
     return m;
   }
 
-  // Ném lỗi nếu NV không thuộc quyền quản lý của người dùng → KHÔNG tạo phiếu
+  // Ném lỗi nếu NV KHÔNG phải cấp dưới trực tiếp của người dùng → KHÔNG tạo phiếu
   async function ensureManagedByMe(empCode, empNameText) {
     const me = getMe();
-    if (!me || !me.code) throw new Error('Chưa xác định người dùng — nhập Mã NV của bạn ở mục 👤 phía trên');
+    if (!me) throw new Error('Chưa đăng nhập noibo — không xác định được người dùng');
     const code = String(empCode);
     if (code === me.code) throw new Error('Không tạo phiếu cho chính mình (' + me.code + ')');
-    const chain = [];
-    let cur = code;
-    for (let lv = 1; lv <= MAX_MGR_LEVELS; lv++) {
-      const m = await getManager(cur);
-      if (!m.code || chain.some(x => x.code === m.code)) break;   // hết chuỗi / vòng lặp dữ liệu
-      chain.push(m);
-      if (m.code === me.code) return { level: lv, chain };
-      cur = m.code;
+    const m = await getManager(code);
+    if (!m.code) throw new Error('⛔ ' + code + (empNameText ? ' - ' + empNameText : '') + ': hồ sơ không có cấp trên trực tiếp — không tạo phiếu');
+    if (m.code !== me.code) {
+      throw new Error('⛔ ' + code + (empNameText ? ' - ' + empNameText : '') + ' KHÔNG thuộc quyền quản lý trực tiếp của bạn (cấp trên trực tiếp: ' + m.code + ' - ' + m.name + ')');
     }
-    const direct = chain[0];
-    throw new Error('⛔ ' + code + (empNameText ? ' - ' + empNameText : '') + ' KHÔNG thuộc quyền quản lý của bạn'
-      + (direct ? ' (cấp trên trực tiếp: ' + direct.code + ' - ' + direct.name + ')' : ' (không tra được cấp trên)'));
+    return { level: 1, manager: m };
   }
 
   function meBlockHtml(p) {
-    return `<div class="ght-me" id="${p}-me">
-      <span>👤</span><span id="${p}-me-txt">Chưa xác định người dùng</span>
-      <button class="ght-mini" id="${p}-me-edit">✏️ Đổi</button>
-      <span id="${p}-me-form" style="display:none;gap:6px;align-items:center;">
-        <input class="ght-inp" id="${p}-me-inp" style="width:140px;padding:6px 10px;font-family:monospace;" placeholder="Mã NV của bạn" />
-        <button class="ght-mini" id="${p}-me-save">Lưu</button>
-      </span>
-    </div>`;
+    return `<div class="ght-me" id="${p}-me"><span>👤</span><span id="${p}-me-txt"></span></div>`;
   }
   function renderMe(p) {
     const el = document.getElementById(p + '-me-txt');
     if (!el) return;
     const me = getMe();
     const box = document.getElementById(p + '-me');
-    if (me && me.code) {
-      el.innerHTML = 'Người dùng: <b>' + escHtml(me.code) + ' · ' + escHtml(me.name || '') + '</b>'
-        + (me.auto ? ' <span style="color:#92400e;font-weight:500">(tự nhận — sai thì bấm Đổi)</span>' : '')
-        + ' · chỉ tạo phiếu cho NV thuộc quyền quản lý';
-      box.classList.remove('bad');
-    } else {
-      el.textContent = 'Chưa xác định người dùng — nhập Mã NV của bạn để tool kiểm tra quyền quản lý';
-      box.classList.add('bad');
-      document.getElementById(p + '-me-form').style.display = 'inline-flex';
-    }
+    if (me) { el.innerHTML = 'Người dùng: <b>' + escHtml(me.code) + ' · ' + escHtml(me.name) + '</b>'; box.classList.remove('bad'); }
+    else { el.textContent = 'Chưa đăng nhập noibo.ghn.vn'; box.classList.add('bad'); }
   }
   function bindMeBlock(p) {
-    const form = document.getElementById(p + '-me-form');
-    document.getElementById(p + '-me-edit').addEventListener('click', () => {
-      form.style.display = form.style.display === 'none' ? 'inline-flex' : 'none';
-      document.getElementById(p + '-me-inp').value = (getMe() || {}).code || '';
-    });
-    const save = async () => {
-      const code = document.getElementById(p + '-me-inp').value.trim();
-      if (!/^\d{5,10}$/.test(code)) { alert('Mã NV gồm 5–10 chữ số.'); return; }
-      try {
-        const emp = await lookupEmp(code);
-        if (!emp) { alert('Không tìm thấy NV có mã ' + code); return; }
-        if (!confirm('Xác nhận bạn là: ' + emp.code + ' - ' + emp.name + ' ?')) return;
-        setMe({ code: emp.code, name: emp.name, auto: false });
-        form.style.display = 'none';
-      } catch (e) { alert(e.message); }
-    };
-    document.getElementById(p + '-me-save').addEventListener('click', save);
-    document.getElementById(p + '-me-inp').addEventListener('keydown', e => { if (e.key === 'Enter') save(); });
     meListeners.push(() => renderMe(p));
     renderMe(p);
   }
-  // Lần đầu: tự nhận người dùng từ storage của trang, xác minh mã qua API
-  async function autoDetectMe() {
-    if (getMe()) return;
-    const d = detectMeFromStorage();
-    if (!d) return;
-    try {
-      const emp = await lookupEmp(d.code);
-      if (emp) setMe({ code: emp.code, name: emp.name, auto: true });
-    } catch (e) { /* chưa có token → thử lại lần sau */ }
-  }
-  onTokenChange(() => { if (TOKEN.state === 'ok') autoDetectMe(); });
 
   // ─── STYLE ──────────────────────────────────────────────────────────────────
   const CSS = `
@@ -609,6 +392,16 @@
     .nv-addr-pick{margin:3px 0;} .nv-addr-pick select{max-width:100%;border:1.5px solid #e5e7eb;border-radius:8px;padding:4px 6px;font-size:12px;background:#fff;}
     .nv-creator{display:flex;gap:16px;align-items:center;flex-wrap:wrap;font-size:13px;font-weight:600;border:1.5px solid #e5e7eb;border-radius:10px;padding:10px 12px;background:#fafafa;}
     .nv-creator label{display:flex;gap:6px;align-items:center;cursor:pointer;}
+    .nv-bulk{flex-direction:column;align-items:stretch;}
+    .nv-bulk-title{font-weight:700;color:#92400e;}
+    .nv-bulk-row{display:flex;gap:8px;align-items:center;}
+    .nv-bulk-row>span{width:110px;flex-shrink:0;font-weight:600;color:#555;}
+    .nv-bulk-row .ght-inp{flex:1;padding:7px 10px;}
+    .nv-row-edit{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0;}
+    .nv-row-edit label{display:flex;gap:6px;align-items:center;font-weight:600;color:#555;}
+    .nv-row-edit label.grow{flex:1;min-width:220px;}
+    .nv-row-edit input{border:1.5px solid #e5e7eb;border-radius:8px;padding:4px 8px;font-size:12.5px;background:#fff;}
+    .nv-row-edit label.grow input{flex:1;}
     .nv-def-foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:0 12px 12px;}
 
     /* ── NÚT TRỢ NĂNG ── */
@@ -652,7 +445,7 @@
     initNghiViec();
     initHub();
     // Quét token lần đầu (nếu đã bắt được từ request thì các panel tự cập nhật)
-    setTimeout(() => { fireTokenChange(); verifyToken(); }, 300);
+    setTimeout(() => verifyToken(), 300);
   });
 
   // ════════════════════════════════════════════════════════════════════════════
@@ -686,7 +479,7 @@
     const setOpen = open => {
       hub.classList.toggle('open', open);
       btn.setAttribute('aria-expanded', String(open));
-      if (open) { fireTokenChange(); verifyToken(); renderHubToken(); }
+      if (open) { verifyToken(); renderHubToken(); }
     };
 
     // Trạng thái token ngay trên menu → biết cần vào mục Form đăng nhập hay chưa
@@ -853,7 +646,7 @@
         row._emp = emp;
         statusEl.innerHTML = `✅ <b>${escHtml(emp.name)}</b> · ${escHtml(emp.jtName || emp.jtCode)} · ${escHtml(emp.deptName || emp.deptCode)}`
           + (emp.mgrCode ? '' : ' · <span style="color:#d97706">⚠ thiếu cấp trên</span>')
-          + ' · <span style="color:#166534">👥 thuộc quyền (cấp ' + emp.mgrLevel + ')</span>';
+          + ' · <span style="color:#166534">👥 cấp dưới trực tiếp</span>';
         inp.classList.add('ok'); inp.classList.remove('err');
         return emp;
       } catch (e) {
@@ -885,7 +678,7 @@
     });
     document.getElementById('gh-add-manual').addEventListener('click', () => addEmpRow());
 
-    fab.addEventListener('click', () => { overlay.classList.add('open'); fireTokenChange(); verifyToken(); renderTokenBadge('gh'); });
+    fab.addEventListener('click', () => { overlay.classList.add('open'); verifyToken(); renderTokenBadge('gh'); });
     document.getElementById('gh-close').addEventListener('click', () => overlay.classList.remove('open'));
     overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
 
@@ -1019,9 +812,9 @@
     document.getElementById('gh-run').addEventListener('click', async () => {
       const reason = document.getElementById('gh-reason').value.trim();
       if (!reason)     { alert('Vui lòng nhập lý do miễn phạt!'); return; }
-      if (!tok() || !(await verifyToken())) { alert('Token chưa hợp lệ! Vào mục Form trên noibo (mở 1 phiếu bất kỳ) để đăng nhập, rồi bấm lại.'); return; }
+      if (!tok() || !(await verifyToken())) { alert('Chưa sẵn sàng: ' + tokenView().text); return; }
       if (!sharedFile) { alert('Vui lòng chọn ảnh minh chứng!'); return; }
-      if (!getMe())    { alert('Nhập Mã NV của bạn ở mục 👤 trước — tool dùng để kiểm tra NV có thuộc quyền quản lý không.'); return; }
+      if (!getMe())    { alert('Chưa đăng nhập noibo.ghn.vn — không xác định được người dùng.'); return; }
 
       const entries = [...document.querySelectorAll('.gh-emp-id-inp')]
         .map(inp => ({ empId: inp.value.trim(), row: inp.closest('.gh-emp-row') }))
@@ -1257,7 +1050,7 @@
 
           <div>
             <div class="nv-lbl">Dữ liệu dán vào</div>
-            <textarea id="nv-paste" class="nv-ta" placeholder="Dán ID nhân viên, mỗi dòng 1 ID (có thể kèm ngày làm việc cuối). Phía trên ghi chung các dòng: Lý do nghỉ việc / Ngày làm việc cuối cùng"></textarea>
+            <textarea id="nv-paste" class="nv-ta" placeholder="Dán ID nhân viên, mỗi dòng 1 ID. Lý do, ngày nghỉ (mặc định hôm nay) và địa chỉ điền ở danh sách bên dưới sau khi lọc."></textarea>
             <div class="nv-rowbtns" style="margin-top:8px;">
               <button class="nv-btn" id="nv-filter">Lọc dữ liệu</button>
             </div>
@@ -1436,8 +1229,16 @@
       const prev = rec.status;
       if (rec.errors.length) { rec.status = 'bad'; rec.selected = false; }
       else if (!rec.verified) rec.status = 'pending';
-      else if (rec.addrErrors.length) { rec.status = 'addr'; rec.selected = false; }
+      else if (rowNeeds(rec).length) { rec.status = 'need'; rec.selected = false; }
       else { rec.status = 'ok'; if (prev !== 'ok') rec.selected = true; }
+    }
+    // Những gì còn thiếu, điền được ngay trên thẻ NV
+    function rowNeeds(rec) {
+      const n = [];
+      if (!String(rec.reason || '').trim()) n.push('lý do nghỉ việc');
+      if (!rec.startDate) n.push('ngày bắt đầu nghỉ');
+      if (rec.addrErrors && rec.addrErrors.length) n.push(...rec.addrErrors);
+      return n;
     }
     function addrOptions(selId) {
       const bk = loadBook();
@@ -1499,6 +1300,7 @@
       dt.setDate(dt.getDate() + n);
       return toIso(dt.getFullYear(), dt.getMonth() + 1, dt.getDate());
     }
+    function todayIso() { const d = new Date(); return toIso(d.getFullYear(), d.getMonth() + 1, d.getDate()); }
     function fmtVN(iso) { if (!iso) return ''; const [y, m, d] = iso.split('-'); return d + '/' + m + '/' + y; }
     function normalizeDate(raw) {
       const s = String(raw || '').trim();
@@ -1636,12 +1438,11 @@
         rec.lastDate = parseDate(rec.lastDay);
         if (!rec.lastDate) rec.errors.push('Ngày làm việc cuối cùng không hợp lệ');
         else rec.startDate = addDays(rec.lastDate, 1);
-      } else rec.errors.push('Thiếu ngày làm việc cuối cùng (thêm dòng chung "Ngày làm việc cuối cùng: dd/mm/yyyy" hoặc ghi sau ID)');
+      } else { rec.startDate = todayIso(); rec.dateDefault = true; }   // không ghi ngày → bắt đầu nghỉ = hôm nay
       const creator = matchCreator(cfg.creatorOptions, rec.creator);
       rec.creatorValue = creator.value;
       rec.creatorLabel = creator.label;
       if (!creator.ok) rec.errors.push('Người tạo "' + rec.creator + '" không khớp lựa chọn trên form');
-      if (!String(rec.reason || '').trim()) rec.errors.push('Thiếu lý do nghỉ việc');
       // Thiếu địa chỉ KHÔNG chặn tra cứu — chọn địa chỉ trong sổ sau khi lọc
       rec.status = '';
       recomputeStatus(rec);
@@ -1937,13 +1738,32 @@
     // ─── RENDER ───
     function renderBulk() {
       const el = document.getElementById('nv-bulk');
-      const open = parsedRows.filter(r => r.status !== 'done');
+      const open = parsedRows.filter(r => r.status !== 'done' && r.status !== 'bad');   // bỏ dòng đã tạo / bị từ chối
       if (!open.length) { el.innerHTML = ''; return; }
       el.innerHTML = `<div class="nv-bulk">
-        <span style="font-weight:700;color:#92400e;">📍 Áp dụng 1 địa chỉ cho tất cả (${open.length} NV):</span>
-        <select class="ght-inp" id="nv-bulk-sel" style="flex:1;min-width:200px;padding:7px 10px;">${addrOptions(loadBook().defaultId)}</select>
-        <button class="nv-btn primary" id="nv-bulk-apply">Áp dụng</button>
+        <div class="nv-bulk-title">Áp dụng cho tất cả ${open.length} NV hợp lệ</div>
+        <div class="nv-bulk-row"><span>✍️ Lý do</span>
+          <input class="ght-inp" id="nv-bulk-reason" placeholder="Nhập lý do nghỉ việc" />
+          <button class="nv-btn primary" id="nv-bulk-reason-apply">Áp dụng</button></div>
+        <div class="nv-bulk-row"><span>📅 Bắt đầu nghỉ</span>
+          <input class="ght-inp" type="date" id="nv-bulk-date" value="${todayIso()}" style="max-width:180px;" />
+          <button class="nv-btn primary" id="nv-bulk-date-apply">Áp dụng</button></div>
+        <div class="nv-bulk-row"><span>📍 Địa chỉ</span>
+          <select class="ght-inp" id="nv-bulk-sel">${addrOptions(loadBook().defaultId)}</select>
+          <button class="nv-btn primary" id="nv-bulk-apply">Áp dụng</button></div>
       </div>`;
+      document.getElementById('nv-bulk-reason-apply').addEventListener('click', () => {
+        const v = document.getElementById('nv-bulk-reason').value.trim();
+        if (!v) { alert('Nhập lý do trước.'); return; }
+        for (const rec of open) { rec.reason = v; recomputeStatus(rec); }
+        renderRows();
+      });
+      document.getElementById('nv-bulk-date-apply').addEventListener('click', () => {
+        const v = document.getElementById('nv-bulk-date').value;
+        if (!parseDate(v)) { alert('Ngày không hợp lệ.'); return; }
+        for (const rec of open) { rec.startDate = parseDate(v); rec.lastDate = null; rec.dateDefault = false; recomputeStatus(rec); }
+        renderRows();
+      });
       document.getElementById('nv-bulk-apply').addEventListener('click', () => {
         const id = document.getElementById('nv-bulk-sel').value;
         for (const rec of open) { rec.addrId = id; rec.addrAuto = false; applyAddr(rec); recomputeStatus(rec); }
@@ -1955,29 +1775,34 @@
       renderBulk();
       const list = document.getElementById('nv-list');
       list.innerHTML = parsedRows.map((rec, i) => {
-        const cls = rec.status === 'done' ? 'done' : rec.status === 'ok' ? 'ok' : rec.status === 'bad' ? 'bad' : rec.status === 'addr' ? 'warn' : '';
-        const dateLine = rec.lastDate
-          ? ('Ngày cuối <b>' + fmtVN(rec.lastDate) + '</b> → bắt đầu nghỉ <b>' + fmtVN(rec.startDate) + '</b>')
-          : ('Bắt đầu nghỉ <b>' + fmtVN(rec.startDate) + '</b>');
+        const cls = rec.status === 'done' ? 'done' : rec.status === 'ok' ? 'ok' : rec.status === 'bad' ? 'bad' : rec.status === 'need' ? 'warn' : '';
+        const editable = rec.status !== 'done' && rec.status !== 'bad';
+        const dateLine = editable
+          ? `<div class="nv-row-edit">
+               <label>📅 Bắt đầu nghỉ <input type="date" class="nv-row-date" data-i="${i}" value="${rec.startDate || ''}" />
+                 ${rec.dateDefault ? '<span class="nv-tag">hôm nay</span>' : rec.lastDate ? '<span style="color:#888">(ngày cuối ' + fmtVN(rec.lastDate) + ')</span>' : ''}</label>
+               <label class="grow">✍️ Lý do <input class="nv-row-reason" data-i="${i}" value="${escHtml(rec.reason || '')}" placeholder="Nhập lý do nghỉ việc" /></label>
+             </div>`
+          : `<div>Bắt đầu nghỉ <b>${fmtVN(rec.startDate)}</b> · ${escHtml(rec.reason || '')}</div>`;
         const empLine = rec.emp
           ? ('Hệ thống: <b>' + escHtml(rec.emp.name) + '</b> · ' + escHtml(rec.emp.jtName || rec.emp.jtCode || '') + ' · '
             + escHtml(rec.emp.deptName || rec.emp.deptCode || '') + '<br>Ngày vào làm: '
             + escHtml(fmtVN(normalizeDate(rec.emp.joinDate)) || rec.emp.joinDate)
-            + ' · <span style="color:#166534">👥 thuộc quyền (cấp ' + rec.emp.mgrLevel + ')</span>')
+            + ' · <span style="color:#166534">👥 cấp dưới trực tiếp</span>')
           : (rec.status === 'pending' ? '<span style="color:#888">🔍 Đang đối chiếu hồ sơ...</span>' : '');
         const done = rec.status === 'done';
-        const addrPick = `<div class="nv-addr-pick">📍 <select class="nv-row-addr" data-i="${i}" ${done ? 'disabled' : ''}>${addrOptions(rec.addrId)}</select></div>
+        const addrPick = `<div class="nv-addr-pick">📍 <select class="nv-row-addr" data-i="${i}" ${done || rec.status === 'bad' ? 'disabled' : ''}>${addrOptions(rec.addrId)}</select></div>
           <div>${escHtml(rec.receiver || '—')} · ${escHtml(rec.phone || '—')}<br>${escHtml(addrLine(rec) || '—')}
           ${rec.addrAuto ? ' <span class="nv-tag">tự gán mặc định</span>' : ''}</div>`;
-        const addrErr = rec.addrErrors && rec.addrErrors.length && !done
-          ? '<div style="color:#b45309;margin-top:2px;">⚠ Thiếu ' + escHtml(rec.addrErrors.join(', ')) + ' — chọn địa chỉ trong sổ</div>' : '';
+        const needs = rec.status === 'need' ? rowNeeds(rec) : [];
+        const addrErr = needs.length ? '<div style="color:#b45309;margin-top:2px;">⚠ Cần bổ sung: ' + escHtml(needs.join(', ')) + '</div>' : '';
         const err = rec.errors && rec.errors.length ? '<div style="color:#b91c1c;margin-top:4px;">' + escHtml(rec.errors.join(' · ')) + '</div>' : '';
         const note = rec.note ? '<div style="color:#166534;margin-top:4px;">' + escHtml(rec.note) + '</div>' : '';
         return `<div class="nv-card ${cls}">
           <input type="checkbox" data-i="${i}" ${rec.selected ? 'checked' : ''} ${rec.status === 'ok' ? '' : 'disabled'} style="margin-top:3px;" />
           <div class="meta">
-            <div><b>${escHtml(rec.id || '(không ID)')}</b> · ${escHtml(rec.name || '')}${rec.nameFromSys ? ' <span class="nv-tag" title="Chỉ dán ID — tên lấy từ hồ sơ, không đối chiếu">tên từ hệ thống</span>' : ''}</div>
-            <div>${dateLine} · ${escHtml(rec.creatorLabel || rec.creator)}${rec.creatorDefault ? '' : ' (theo text)'} · ${escHtml(rec.reason || '')}</div>
+            <div><b>${escHtml(rec.id || '(không ID)')}</b> · <b>${escHtml(rec.name || rec.sysName || (rec.status === 'pending' ? 'đang tra tên...' : ''))}</b> <span style="color:#888">· ${escHtml(rec.creatorLabel || rec.creator)}</span></div>
+            ${dateLine}
             ${addrPick}${addrErr}
             ${empLine ? '<div>' + empLine + '</div>' : ''}
             ${err}${note}
@@ -1991,6 +1816,17 @@
           refreshRunBtn();
         });
       });
+      // Sửa ngày / lý do ngay trên thẻ (cập nhật khi rời ô)
+      list.querySelectorAll('input.nv-row-date').forEach(el => el.addEventListener('change', () => {
+        const rec = parsedRows[+el.dataset.i]; if (!rec) return;
+        rec.startDate = parseDate(el.value); rec.lastDate = null; rec.dateDefault = false;
+        recomputeStatus(rec); renderRows();
+      }));
+      list.querySelectorAll('input.nv-row-reason').forEach(el => el.addEventListener('change', () => {
+        const rec = parsedRows[+el.dataset.i]; if (!rec) return;
+        rec.reason = el.value.trim();
+        recomputeStatus(rec); renderRows();
+      }));
       // Chọn địa chỉ riêng cho từng NV
       list.querySelectorAll('select.nv-row-addr').forEach(el => {
         el.addEventListener('change', () => {
@@ -2049,7 +1885,7 @@
     // ─── SỰ KIỆN ───
     fab.addEventListener('click', () => {
       overlay.classList.add('open');
-      fireTokenChange(); verifyToken(); renderTokenBadge('nv');
+      verifyToken(); renderTokenBadge('nv');
       renderBook();
     });
     document.getElementById('nv-close').addEventListener('click', () => overlay.classList.remove('open'));
@@ -2058,8 +1894,8 @@
     document.getElementById('nv-paste').addEventListener('input', () => invalidateFilter('Nội dung đã đổi — bấm Lọc dữ liệu lại.'));
 
     document.getElementById('nv-filter').addEventListener('click', async () => {
-      if (!tok() || !(await verifyToken())) { alert('Token chưa hợp lệ! Vào mục Form trên noibo (mở 1 phiếu bất kỳ) để đăng nhập, rồi bấm "Kiểm tra lại".'); return; }
-      if (!getMe()) { alert('Nhập Mã NV của bạn ở mục 👤 trước — tool dùng để kiểm tra NV có thuộc quyền quản lý không.'); return; }
+      if (!tok() || !(await verifyToken())) { alert('Chưa sẵn sàng: ' + tokenView().text); return; }
+      if (!getMe()) { alert('Chưa đăng nhập noibo.ghn.vn — không xác định được người dùng.'); return; }
       const myToken = ++filterToken;
       const btn = document.getElementById('nv-filter');
       btn.disabled = true; btn.textContent = 'Đang lọc...';
@@ -2086,7 +1922,11 @@
 
         for (const rec of parsedRows) {
           if (myToken !== filterToken) return;
-          if (rec.errors.length) continue;
+          if (rec.idOk) {
+            try { const basic = await findEmployee(rec.id); rec.sysName = basic.name; if (rec.nameFromSys) rec.name = basic.name; }
+            catch (e) { /* lỗi sẽ hiện ở bước tra đầy đủ */ }
+          }
+          if (rec.errors.length) { renderRows(); continue; }
           try {
             const emp = await resolveEmployee(rec.id);
             if (myToken !== filterToken) return;
@@ -2102,8 +1942,8 @@
           renderRows();
         }
         const ok = parsedRows.filter(r => r.status === 'ok').length;
-        const needAddr = parsedRows.filter(r => r.status === 'addr').length;
-        sum.textContent = 'Hợp lệ ' + ok + (needAddr ? ' · ⚠ ' + needAddr + ' NV cần chọn địa chỉ' : '')
+        const needAddr = parsedRows.filter(r => r.status === 'need').length;
+        sum.textContent = 'Hợp lệ ' + ok + (needAddr ? ' · ⚠ ' + needAddr + ' NV cần bổ sung (lý do / ngày / địa chỉ)' : '')
           + ' · loại ' + (parsedRows.length - ok - needAddr) + ' / ' + parsedRows.length
           + (ignored.length ? ' · bỏ qua ' + ignored.length + ' dòng không nhận ra' : '')
           + (cfg.creatorOptions && cfg.creatorOptions.length ? ' · Người tạo: ' + cfg.creatorOptions.map(o => o.label).join(' / ') : '');
@@ -2140,7 +1980,7 @@
         const rec = todo[i];
         document.getElementById('nv-prog-txt').textContent = 'Đang tạo phiếu ' + rec.id + '...';
         log('━━ [' + (i + 1) + '/' + todo.length + '] ' + rec.id + ' - ' + rec.name + ' ━━', 'wrn');
-        log('  Bắt đầu nghỉ ' + fmtVN(rec.startDate) + ' · vào làm ' + (rec.emp.joinDate || '') + ' · người tạo: ' + rec.creatorLabel
+        log('  Bắt đầu nghỉ ' + fmtVN(rec.startDate) + ' · lý do: ' + rec.reason + ' · vào làm ' + (rec.emp.joinDate || '') + ' · người tạo: ' + rec.creatorLabel
           + ' · 📍 ' + (findAddr(rec.addrId) ? addrLabel(findAddr(rec.addrId)) : 'theo text'), 'inf');
         try {
           const code = await createForm(rec);

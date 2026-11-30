@@ -19,16 +19,15 @@ Script **tự cập nhật** khi có bản mới (Tampermonkey kiểm tra địn
 
 ## 📖 Sử dụng
 
-1. Đăng nhập `noibo.ghn.vn` → vào **mục Form** (mở 1 phiếu bất kỳ) để tool bắt được token.
+1. Đăng nhập `noibo.ghn.vn` (tool dùng đúng phiên đăng nhập này, không cần dán token).
 2. Bấm nút tròn **✚ Trợ năng** góc phải dưới → chọn tính năng.
-3. Dòng trạng thái trên menu: ✅ Sẵn sàng · ⛔ chưa đăng nhập mục Form / token hết hạn.
-4. Mục **👤 Người dùng**: tool tự nhận hoặc nhập Mã NV của bạn. Tool **chỉ tạo phiếu cho NV thuộc quyền quản lý** (bạn nằm trong chuỗi cấp trên, trực tiếp hoặc gián tiếp); NV ngoài quyền bị từ chối.
+3. ✅ **Sẵn sàng** = phiên hợp lệ · ⛔ = chưa đăng nhập / hết phiên → đăng nhập lại noibo.
+4. 👤 **Người dùng** lấy cố định theo tài khoản đăng nhập. Tool **chỉ tạo phiếu cho cấp dưới trực tiếp** của bạn; NV khác bị từ chối.
 
-### Nghỉ việc — chỉ cần dán ID
-Phía trên ghi chung `Lý do nghỉ việc: ...` và `Ngày làm việc cuối cùng: dd/mm/yyyy`, bên dưới mỗi dòng 1 mã NV (có thể kèm ngày riêng sau mã).
-Chọn **Người tạo** (Quản lý trực tiếp / Nhân viên) bằng nút chọn trên giao diện.
-Tool tự lấy tên, đơn vị, chức danh, ngày vào làm (thẻ có nhãn *tên từ hệ thống* để soát lại).
-Có thể copy thẳng từ Excel: `ID <Tab> Họ tên <Tab> Ngày cuối`.
+### Nghỉ việc
+- Dán ID nhân viên, mỗi dòng 1 ID → **Lọc dữ liệu**. Tool tự lấy tên, đơn vị, chức danh, ngày vào làm.
+- Ngày bắt đầu nghỉ mặc định **hôm nay**; lý do, ngày, địa chỉ sửa trên từng thẻ hoặc **áp dụng cho tất cả**.
+- Chọn **Người tạo**: Quản lý trực tiếp / Nhân viên.
 
 ### Nghỉ việc — sổ địa chỉ nhận hồ sơ
 - Lưu **nhiều địa chỉ**, đặt 1 địa chỉ **⭐ mặc định**; đã có địa chỉ thì form ẩn, bấm **➕ Thêm địa chỉ mới** khi cần.
