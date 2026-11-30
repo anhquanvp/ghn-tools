@@ -23,9 +23,21 @@ Script **tự cập nhật** khi có bản mới (Tampermonkey kiểm tra địn
 2. Bấm nút tròn **✚ Trợ năng** góc phải dưới → chọn tính năng.
 3. Dòng trạng thái trên menu: 🔑 xanh = sẵn sàng · ⛔ đỏ = chưa đăng nhập mục Form.
 
-### Nghỉ việc — địa chỉ mặc định
-Mở mục **📍 Địa chỉ nhận hồ sơ mặc định** → điền → **💾 Lưu mặc định** (lưu 1 lần, dùng mãi trên máy đó).
-Text dán vào thiếu SĐT / người nhận / địa chỉ thì tool tự điền từ mặc định.
+### Nghỉ việc — chỉ cần dán ID
+```
+Lý do nghỉ việc: Nghỉ việc cá nhân
+Ngày làm việc cuối cùng: 30/11/2026
+
+3154337
+3170944
+2038443 25/11/2026
+```
+Tool tự lấy tên, đơn vị, chức danh, ngày vào làm (thẻ có nhãn *tên từ hệ thống* để soát lại).
+Có thể copy thẳng từ Excel: `ID <Tab> Họ tên <Tab> Ngày cuối`.
+
+### Nghỉ việc — sổ địa chỉ nhận hồ sơ
+- Lưu **nhiều địa chỉ**, đặt 1 địa chỉ **⭐ mặc định**; đã có địa chỉ thì form ẩn, bấm **➕ Thêm địa chỉ mới** khi cần.
+- Sau khi lọc: chọn địa chỉ **riêng từng NV**, hoặc **Áp dụng 1 địa chỉ cho tất cả**.
 
 ## ⚠️ Lưu ý
 - Nếu còn cài script cũ (*GHN Bulk Miễn Phạt Check-in*, *GHN Bulk Nghỉ Việc*) → **tắt/xoá** đi, chỉ giữ *GHN Tools*.

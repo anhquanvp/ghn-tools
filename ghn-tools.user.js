@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN Tools — Miễn Phạt Check-in + Nghỉ Việc Hàng Loạt
 // @namespace    https://noibo.ghn.vn/
-// @version      3.0.0
+// @version      3.1.0
 // @description  Gộp 2 tool: (1) Miễn phạt check-in hàng loạt, (2) Nghỉ việc hàng loạt. Token dùng chung, bắt token từ request của trang. Nghỉ việc có địa chỉ nhận hồ sơ mặc định (lưu 1 lần).
 // @author       GHN Tool
 // @match        https://noibo.ghn.vn/*
@@ -19,6 +19,15 @@
 // ==/UserScript==
 
 /*
+ * THAY ĐỔI v3.1.0
+ * - Nghỉ việc: "Địa chỉ mặc định" → SỔ ĐỊA CHỈ (lưu nhiều địa chỉ, ⭐ 1 địa chỉ mặc định).
+ *   Đã có địa chỉ → ẩn form, bấm "➕ Thêm địa chỉ mới" khi cần. Sửa/xoá/đặt mặc định từng địa chỉ.
+ *   Sau khi lọc: chọn địa chỉ riêng cho từng NV, hoặc "Áp dụng 1 địa chỉ cho tất cả".
+ *   Địa chỉ cũ (v3.0.0) tự chuyển vào sổ.
+ * - Nghỉ việc: CHỈ DÁN ID (mỗi dòng 1 mã, kèm ngày tuỳ chọn) → tự lấy tên/đơn vị/chức danh/ngày vào làm.
+ *   Không ghi họ tên → lấy tên hệ thống (gắn nhãn "tên từ hệ thống" để soát).
+ * - Badge token rút gọn: "✅ Sẵn sàng" (chi tiết khi rê chuột).
+ *
  * THAY ĐỔI v3.0.0
  * - Gộp "GHN Bulk Miễn Phạt Check-in v2.2.0" + "GHN Bulk Nghỉ Việc v1.2.0" vào 1 script.
  *   → GỠ/TẮT 2 script cũ trong Tampermonkey, chỉ giữ bản này.
@@ -275,7 +284,7 @@
     return `
       <div id="${p}-tok-section">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <div id="${p}-tok-badge" class="ght-badge"><span>🔑</span><span id="${p}-tok-badge-txt">Đang kiểm tra quyền...</span></div>
+          <div id="${p}-tok-badge" class="ght-badge"><span>✅</span><span id="${p}-tok-badge-txt">Đang kiểm tra quyền...</span></div>
           <button id="${p}-tok-btn" class="ght-mini">🔍 Kiểm tra lại</button>
           <button id="${p}-tok-edit" class="ght-mini">✏️ Dán token</button>
         </div>
@@ -295,7 +304,8 @@
     const set = (bg, bd, c) => { badge.style.background = bg; badge.style.borderColor = bd; badge.style.color = c; };
     if (info && !info.guess) {
       set('#f0fdf4', '#86efac', '#16a34a');
-      txt.textContent = 'Đã cấp quyền · ' + maskTok(info.value) + ' · ' + info.source;
+      txt.textContent = 'Sẵn sàng';
+      badge.title = 'Token ' + maskTok(info.value) + ' · ' + info.source;   // chi tiết khi rê chuột
     } else if (info && info.guess) {
       set('#fffbeb', '#fcd34d', '#92400e');
       txt.textContent = 'Token đoán từ ' + info.source + ' · ' + maskTok(info.value) + ' — có thể sai, mở mục Form để bắt token thật';
@@ -406,6 +416,18 @@
     .nv-def-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px 10px;}
     .nv-def-grid label{font-size:11px;font-weight:600;color:#666;display:flex;flex-direction:column;gap:3px;}
     .nv-def-grid .full{grid-column:1 / -1;}
+    .nv-addr-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;font-size:13px;font-weight:700;color:#92400e;}
+    .nv-addr-list{display:flex;flex-direction:column;gap:6px;padding:0 12px 10px;}
+    .nv-addr-item{display:flex;gap:8px;align-items:center;border:1.5px solid #eee;border-radius:10px;padding:8px 10px;background:#fff;}
+    .nv-addr-item.def{border-color:#fcd34d;background:#fffbeb;}
+    .nv-addr-item.editing{outline:2px dashed #b45309;}
+    .nv-addr-name{font-size:13px;font-weight:700;color:#1a1a2e;}
+    .nv-addr-sub{font-size:11.5px;color:#666;line-height:1.45;overflow:hidden;text-overflow:ellipsis;}
+    .nv-addr-act{display:flex;gap:4px;flex-shrink:0;}
+    .nv-tag{display:inline-block;font-size:10.5px;font-weight:700;color:#92400e;background:#fde68a;border-radius:5px;padding:1px 6px;margin-left:4px;}
+    .nv-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;border:1.5px dashed #fcd34d;border-radius:10px;padding:8px 10px;background:#fffdf5;}
+    .nv-card.warn{border-color:#fcd34d;background:#fffbeb;}
+    .nv-addr-pick{margin:3px 0;} .nv-addr-pick select{max-width:100%;border:1.5px solid #e5e7eb;border-radius:8px;padding:4px 6px;font-size:12px;background:#fff;}
     .nv-def-foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:0 12px 12px;}
 
     /* ── NÚT TRỢ NĂNG ── */
@@ -441,7 +463,7 @@
   whenBody(() => {
     // Còn script cũ đang chạy → trùng ID DOM, có thể tạo phiếu 2 lần
     if (document.getElementById('ghn-fab') || document.getElementById('ghn-nv-fab')) {
-      alert('⚠️ GHN Tools v3.0.0: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.0.0", rồi tải lại trang.');
+      alert('⚠️ GHN Tools v3.1.0: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.1.0", rồi tải lại trang.');
       return;
     }
     GM_addStyle(CSS);
@@ -467,7 +489,7 @@
     hub.id = 'ghn-hub';
     hub.innerHTML = `
       <div id="ghn-hub-menu" role="menu" aria-label="Trợ năng GHN">
-        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.0.0</div>
+        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.1.0</div>
         <div class="ghn-hub-tok" id="ghn-hub-tok">🔑 Đang kiểm tra token...</div>
         ${FEATURES.map((f, i) => `
           <button class="ghn-hub-item" role="menuitem" data-i="${i}">
@@ -490,7 +512,7 @@
     function renderHubToken() {
       const el = document.getElementById('ghn-hub-tok');
       const info = tokenInfo();
-      if (info && !info.guess) { el.textContent = '🔑 Đã có token'; el.style.color = '#16a34a'; }
+      if (info && !info.guess) { el.textContent = '✅ Sẵn sàng'; el.style.color = '#16a34a'; }
       else if (info) { el.textContent = '⚠️ Token chưa chắc đúng — mở mục Form'; el.style.color = '#92400e'; }
       else { el.textContent = '⛔ Chưa có token — vào mục Form để đăng nhập'; el.style.color = '#dc2626'; }
     }
@@ -531,7 +553,7 @@
           <div class="gh-logo">GHN</div>
           <div>
             <div class="gh-title">Miễn Phạt Check-in Hàng Loạt</div>
-            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.0.0</b> · tự kiểm tra tên NV khi thêm</div>
+            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.1.0</b> · tự kiểm tra tên NV khi thêm</div>
           </div>
           <button class="gh-x" id="gh-close">✕</button>
         </div>
@@ -936,6 +958,14 @@
       ['id nhan vien nghi viec', 'id'], ['nhan vien nghi viec', 'id'], ['id nhan vien', 'id'], ['ma nhan vien', 'id'], ['ma nv', 'id'], ['id', 'id'],
     ];
 
+    const SAMPLE_IDS = [
+      'Lý do nghỉ việc: Nghỉ việc cá nhân',
+      'Ngày làm việc cuối cùng: 30/11/2026',
+      '',
+      '3154337',
+      '3170944',
+      '2038443 25/11/2026',
+    ].join('\n');
     const SAMPLE = [
       'Người tạo: Quản lý trực tiếp',
       'Lý do nghỉ việc:',
@@ -951,29 +981,55 @@
       'Ngày làm việc cuối cùng:',
     ].join('\n');
 
-    // ─── ĐỊA CHỈ NHẬN HỒ SƠ MẶC ĐỊNH (lưu GM_setValue, dùng mãi về sau) ───
-    const DEF_KEY = 'ghn_nv_default_addr_v1';
+    // ─── SỔ ĐỊA CHỈ NHẬN HỒ SƠ (nhiều địa chỉ, lưu GM_setValue, dùng mãi về sau) ───
+    // Cấu trúc: { list:[{id,name,receiver,phone,street,ward,district,province}], defaultId, autoFill }
+    const BOOK_KEY = 'ghn_nv_addr_book_v2';
+    const OLD_KEY  = 'ghn_nv_default_addr_v1';   // bản v3.1.0 chỉ lưu 1 địa chỉ → tự chuyển sang sổ
     const DEF_FIELDS = [
       ['receiver', 'Tên người nhận hồ sơ', 'VD: Phan Văn Quân'],
       ['phone', 'SĐT nhận hồ sơ', 'VD: 0901234567'],
-      ['street', 'Số nhà, Tên đường', 'VD: 123 Nguyễn Văn Linh', 'full'],
+      ['street', 'Số nhà, Tên đường', 'VD: 85-87 Nguyễn Tất Thành', 'full'],
       ['ward', 'Phường/Xã', ''],
       ['district', 'Quận/Huyện', ''],
       ['province', 'Tỉnh/Thành phố', '', 'full'],
     ];
-    function loadDefaults() {
+    function gmGet(k) {
       let raw = null;
-      try { raw = GM_getValue(DEF_KEY, null); } catch (e) { /* GM không hỗ trợ */ }
-      if (raw == null) { try { raw = localStorage.getItem(DEF_KEY); } catch (e) { /* bỏ qua */ } }
-      let o = null;
-      try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { o = null; }
-      return Object.assign({ enabled: true }, o || {});
+      try { raw = GM_getValue(k, null); } catch (e) { /* GM không hỗ trợ */ }
+      if (raw == null) { try { raw = localStorage.getItem(k); } catch (e) { /* bỏ qua */ } }
+      try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return null; }
     }
-    function saveDefaults(o) {
+    function gmSet(k, o) {
       const s = JSON.stringify(o);
-      try { GM_setValue(DEF_KEY, s); } catch (e) { localStorage.setItem(DEF_KEY, s); }
+      try { GM_setValue(k, s); } catch (e) { localStorage.setItem(k, s); }
     }
-    function hasDefaults(d) { return DEF_FIELDS.some(([k]) => String(d[k] || '').trim()); }
+    function newAddrId() { return 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+    function pickAddrFields(o) {
+      const a = {};
+      for (const [k] of DEF_FIELDS) a[k] = String((o && o[k]) || '').trim();
+      return a;
+    }
+    function addrMissing(a) { return DEF_FIELDS.filter(([k]) => !String((a && a[k]) || '').trim()).map(f => f[1]); }
+    function addrLine(a) { return [a.street, a.ward, a.district, a.province].filter(Boolean).join(', '); }
+    function addrLabel(a) { return a.name || [a.ward, a.district].filter(Boolean).join(', ') || a.street || '(chưa đặt tên)'; }
+
+    function loadBook() {
+      let b = gmGet(BOOK_KEY);
+      if (!b || !Array.isArray(b.list)) {
+        b = { list: [], defaultId: '', autoFill: true };
+        const old = gmGet(OLD_KEY);                       // chuyển địa chỉ cũ (v3.1.0) vào sổ
+        if (old && !addrMissing(old).length) {
+          const a = Object.assign({ id: newAddrId(), name: 'Địa chỉ mặc định' }, pickAddrFields(old));
+          b.list.push(a); b.defaultId = a.id; b.autoFill = old.enabled !== false;
+          gmSet(BOOK_KEY, b);
+        }
+      }
+      if (b.autoFill == null) b.autoFill = true;
+      if (!b.list.some(a => a.id === b.defaultId)) b.defaultId = b.list[0] ? b.list[0].id : '';
+      return b;
+    }
+    function saveBook(b) { gmSet(BOOK_KEY, b); }
+    function findAddr(id) { return id ? loadBook().list.find(a => a.id === id) || null : null; }
 
     let propCache = null;
     let parsedRows = [];
@@ -986,8 +1042,9 @@
     fab.id = 'ghn-nv-fab'; fab.title = 'Tạo phiếu nghỉ việc hàng loạt'; fab.textContent = '📤';
     document.body.appendChild(fab);
 
-    const defInputs = DEF_FIELDS.map(([k, label, ph, cls]) =>
-      `<label class="${cls || ''}">${escHtml(label)}<input class="ght-inp nv-def-inp" data-k="${k}" placeholder="${escHtml(ph || '')}" /></label>`).join('');
+    const formInputs = `<label class="full">Tên gợi nhớ (không bắt buộc)<input class="ght-inp nv-af" data-k="name" placeholder="VD: BC Liên Bảo / Kho Vĩnh Yên" /></label>`
+      + DEF_FIELDS.map(([k, label, ph, cls]) =>
+        `<label class="${cls || ''}">${escHtml(label)} <span style="color:#e8471a">*</span><input class="ght-inp nv-af" data-k="${k}" placeholder="${escHtml(ph || '')}" /></label>`).join('');
 
     const overlay = document.createElement('div');
     overlay.id = 'ghn-nv-overlay';
@@ -997,44 +1054,59 @@
           <div class="nv-logo">NV</div>
           <div>
             <div class="nv-title">Nghỉ Việc Hàng Loạt</div>
-            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.0.0</b></div>
+            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.1.0</b></div>
           </div>
           <button class="nv-x" id="nv-close">✕</button>
         </div>
         <div class="nv-body">
           ${tokenBlockHtml('nv')}
 
-          <details class="nv-def" id="nv-def-box">
-            <summary>📍 Địa chỉ nhận hồ sơ mặc định <span id="nv-def-state" style="font-weight:600;color:#888;"></span></summary>
-            <div class="nv-def-grid">${defInputs}</div>
-            <div class="nv-def-foot">
-              <button class="nv-btn primary" id="nv-def-save">💾 Lưu mặc định</button>
-              <button class="nv-btn" id="nv-def-pull">📥 Lấy từ text đã dán</button>
-              <button class="nv-btn" id="nv-def-clear">🗑 Xoá</button>
-              <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-left:auto;">
-                <input type="checkbox" id="nv-def-on" /> Tự điền khi text thiếu
+          <div class="nv-def" id="nv-addr-box">
+            <div class="nv-addr-head">
+              <span>📍 Sổ địa chỉ nhận hồ sơ <span id="nv-addr-count" style="font-weight:600;color:#888;"></span></span>
+              <label style="font-size:12px;font-weight:600;color:#555;display:flex;gap:6px;align-items:center;">
+                <input type="checkbox" id="nv-addr-auto" /> Tự gán địa chỉ ⭐ mặc định khi text thiếu
               </label>
             </div>
-          </details>
+            <div id="nv-addr-list" class="nv-addr-list"></div>
+            <div style="padding:0 12px 12px;" id="nv-addr-new-wrap">
+              <button class="nv-btn" id="nv-addr-new">➕ Thêm địa chỉ mới</button>
+            </div>
+            <div id="nv-addr-form" style="display:none;">
+              <div class="nv-lbl" id="nv-addr-form-title" style="padding:0 12px;">Thêm địa chỉ mới</div>
+              <div class="nv-def-grid">${formInputs}</div>
+              <div class="nv-def-foot">
+                <button class="nv-btn primary" id="nv-af-save">💾 Lưu địa chỉ</button>
+                <button class="nv-btn" id="nv-af-pull">📥 Lấy từ text đã dán</button>
+                <button class="nv-btn" id="nv-af-cancel">Huỷ</button>
+                <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-left:auto;">
+                  <input type="checkbox" id="nv-af-default" /> Đặt làm ⭐ mặc định
+                </label>
+              </div>
+            </div>
+          </div>
 
           <div class="nv-hint">
-            Dán text theo nhãn <b>Nhãn: giá trị</b>. Dòng đứng trước <b>ID</b> đầu tiên dùng chung cho mọi người.
+            <b>Nhanh nhất:</b> dán mỗi dòng 1 <b>ID</b> (có thể kèm ngày làm việc cuối, VD <code>3154337 30/11/2026</code>), phía trên ghi chung <b>Lý do</b> + <b>Ngày làm việc cuối cùng</b> → tool tự lấy tên, đơn vị, chức danh, ngày vào làm.
+            Hoặc dán theo nhãn <b>Nhãn: giá trị</b>; dòng đứng trước <b>ID</b> đầu tiên dùng chung cho mọi người.
             <b>Ngày làm việc cuối cùng</b> được cộng 1 ngày để điền <b>Ngày bắt đầu nghỉ việc</b>.
-            <b>ID</b> chỉ gồm chữ số; <b>Họ và tên</b> phải khớp nguyên văn hồ sơ. Thiếu Người tạo → <b>Quản lý trực tiếp</b>.
-            Thiếu SĐT / người nhận / địa chỉ → lấy từ <b>📍 địa chỉ mặc định</b> (nếu đã lưu).
+            <b>ID</b> chỉ gồm chữ số; nếu có ghi <b>Họ và tên</b> thì phải khớp nguyên văn hồ sơ (không ghi → lấy tên hệ thống, soát lại trước khi tạo). Thiếu Người tạo → <b>Quản lý trực tiếp</b>.
+            Text thiếu SĐT / người nhận / địa chỉ → tự gán địa chỉ <b>⭐ mặc định</b> trong sổ. Sau khi lọc, chọn địa chỉ <b>riêng từng NV</b> hoặc <b>áp dụng 1 địa chỉ cho tất cả</b>.
           </div>
 
           <div>
             <div class="nv-lbl">Dữ liệu dán vào</div>
             <textarea id="nv-paste" class="nv-ta" placeholder="${escHtml(SAMPLE).replace(/\n/g, '&#10;')}"></textarea>
             <div class="nv-rowbtns" style="margin-top:8px;">
-              <button class="nv-btn" id="nv-sample">Điền mẫu nhãn</button>
+              <button class="nv-btn" id="nv-sample-ids">Mẫu chỉ dán ID</button>
+              <button class="nv-btn" id="nv-sample">Mẫu đầy đủ nhãn</button>
               <button class="nv-btn" id="nv-filter">Lọc dữ liệu</button>
             </div>
             <div id="nv-filter-sum" style="font-size:12px;color:#666;margin-top:6px;"></div>
           </div>
 
           <div id="nv-map"></div>
+          <div id="nv-bulk"></div>
           <div id="nv-list" class="nv-list"></div>
 
           <div id="nv-prog-sec" style="display:none;">
@@ -1052,26 +1124,111 @@
     document.body.appendChild(overlay);
     bindTokenBlock('nv');
 
-    // ─── UI địa chỉ mặc định ───
-    function fillDefaultInputs(d) {
-      overlay.querySelectorAll('.nv-def-inp').forEach(inp => { inp.value = d[inp.dataset.k] || ''; });
-      document.getElementById('nv-def-on').checked = d.enabled !== false;
-    }
-    function readDefaultInputs() {
-      const o = { enabled: document.getElementById('nv-def-on').checked };
-      overlay.querySelectorAll('.nv-def-inp').forEach(inp => { o[inp.dataset.k] = inp.value.trim(); });
+    // ─── UI SỔ ĐỊA CHỈ ───
+    let editingId = null;   // null = đóng form · '' = thêm mới · id = đang sửa
+
+    function readForm() {
+      const o = {};
+      overlay.querySelectorAll('.nv-af').forEach(inp => { o[inp.dataset.k] = inp.value.trim(); });
       return o;
     }
-    function renderDefState(dirty) {
-      const d = loadDefaults();
-      const el = document.getElementById('nv-def-state');
-      if (dirty) { el.textContent = '· ✏️ chưa lưu thay đổi'; el.style.color = '#b45309'; return; }
-      if (!hasDefaults(d)) { el.textContent = '· chưa thiết lập'; el.style.color = '#888'; return; }
-      el.textContent = '· ✅ đã lưu' + (d.enabled === false ? ' (đang tắt)' : '') + ' — '
-        + [d.street, d.ward, d.district, d.province].filter(Boolean).join(', ');
-      el.style.color = '#166534';
+    function fillForm(a) {
+      overlay.querySelectorAll('.nv-af').forEach(inp => { inp.value = (a && a[inp.dataset.k]) || ''; });
     }
-    // Đổi địa chỉ mặc định → kết quả lọc cũ không còn đúng, bắt lọc lại
+    // Mở form thêm/sửa; sổ trống → luôn mở form
+    function openForm(id) {
+      const book = loadBook();
+      editingId = id;
+      const a = id ? book.list.find(x => x.id === id) : null;
+      fillForm(a);
+      document.getElementById('nv-af-default').checked = a ? book.defaultId === a.id : !book.list.length;
+      document.getElementById('nv-addr-form-title').textContent = a ? 'Sửa địa chỉ: ' + addrLabel(a) : 'Thêm địa chỉ mới';
+      renderBook();
+      const first = overlay.querySelector('.nv-af');
+      if (first) first.focus();
+    }
+    function closeForm() { editingId = null; renderBook(); }
+
+    function renderBook() {
+      const book = loadBook();
+      const formOpen = editingId !== null || !book.list.length;
+      document.getElementById('nv-addr-form').style.display = formOpen ? 'block' : 'none';
+      document.getElementById('nv-addr-new-wrap').style.display = formOpen ? 'none' : 'block';
+      document.getElementById('nv-af-cancel').style.display = book.list.length ? '' : 'none';
+      document.getElementById('nv-addr-auto').checked = book.autoFill !== false;
+      document.getElementById('nv-addr-count').textContent = book.list.length ? '· ' + book.list.length + ' địa chỉ' : '· chưa có địa chỉ';
+      const listEl = document.getElementById('nv-addr-list');
+      listEl.innerHTML = book.list.map(a => {
+        const isDef = a.id === book.defaultId;
+        return `<div class="nv-addr-item${isDef ? ' def' : ''}${a.id === editingId ? ' editing' : ''}">
+          <div style="flex:1;min-width:0;">
+            <div class="nv-addr-name">${isDef ? '⭐ ' : ''}${escHtml(addrLabel(a))}${isDef ? ' <span class="nv-tag">Mặc định</span>' : ''}</div>
+            <div class="nv-addr-sub">${escHtml(a.receiver)} · ${escHtml(a.phone)}</div>
+            <div class="nv-addr-sub">${escHtml(addrLine(a))}</div>
+          </div>
+          <div class="nv-addr-act">
+            ${isDef ? '' : `<button class="ght-mini" data-act="def" data-id="${a.id}" title="Đặt làm mặc định">⭐</button>`}
+            <button class="ght-mini" data-act="edit" data-id="${a.id}" title="Sửa">✏️</button>
+            <button class="ght-mini" data-act="del" data-id="${a.id}" title="Xoá">🗑</button>
+          </div>
+        </div>`;
+      }).join('');
+      listEl.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => {
+        const id = b.dataset.id;
+        if (b.dataset.act === 'edit') return openForm(id);
+        const bk = loadBook();
+        if (b.dataset.act === 'def') { bk.defaultId = id; saveBook(bk); renderBook(); return; }
+        const a = bk.list.find(x => x.id === id);
+        if (!a || !confirm('Xoá địa chỉ "' + addrLabel(a) + '"?')) return;
+        bk.list = bk.list.filter(x => x.id !== id);
+        if (bk.defaultId === id) bk.defaultId = bk.list[0] ? bk.list[0].id : '';
+        saveBook(bk);
+        if (editingId === id) editingId = null;
+        onBookChanged(id);
+      }));
+    }
+
+    // Sổ thay đổi → cập nhật lại các NV đang dùng địa chỉ đó (không bắt lọc lại)
+    function onBookChanged(removedId) {
+      for (const rec of parsedRows) {
+        if (rec.status === 'done') continue;
+        if (removedId && rec.addrId === removedId) rec.addrId = '';
+        applyAddr(rec); recomputeStatus(rec);
+      }
+      renderBook(); renderRows();
+    }
+
+    document.getElementById('nv-addr-new').addEventListener('click', () => openForm(''));
+    document.getElementById('nv-af-cancel').addEventListener('click', closeForm);
+    document.getElementById('nv-addr-auto').addEventListener('change', e => {
+      const bk = loadBook(); bk.autoFill = e.target.checked; saveBook(bk);
+    });
+    document.getElementById('nv-af-save').addEventListener('click', () => {
+      const o = readForm();
+      const miss = addrMissing(o);
+      if (miss.length) { alert('Thiếu: ' + miss.join(', ')); return; }
+      if (!/^0\d{9,10}$/.test(o.phone.replace(/[\s.]/g, '')) && !confirm('SĐT "' + o.phone + '" có vẻ sai định dạng (0 + 9–10 số). Vẫn lưu?')) return;
+      const bk = loadBook();
+      let a = editingId ? bk.list.find(x => x.id === editingId) : null;
+      if (a) Object.assign(a, pickAddrFields(o), { name: o.name });
+      else { a = Object.assign({ id: newAddrId(), name: o.name }, pickAddrFields(o)); bk.list.push(a); }
+      if (document.getElementById('nv-af-default').checked || !bk.defaultId) bk.defaultId = a.id;
+      saveBook(bk);
+      editingId = null;          // lưu xong → ẩn form, chỉ hiện danh sách
+      onBookChanged();
+    });
+    // Lấy SĐT / người nhận / địa chỉ ở phần dòng chung (trước ID đầu tiên) của text đang dán
+    document.getElementById('nv-af-pull').addEventListener('click', () => {
+      const { shared } = parseText(document.getElementById('nv-paste').value);
+      let n = 0;
+      overlay.querySelectorAll('.nv-af').forEach(inp => {
+        const v = String(shared[inp.dataset.k] || '').trim();
+        if (v && inp.dataset.k !== 'name') { inp.value = v; n++; }
+      });
+      if (!n) alert('Không thấy SĐT / người nhận / địa chỉ ở phần dòng chung (trước dòng ID đầu tiên).');
+    });
+
+    // Nội dung dán đổi → kết quả lọc cũ không còn đúng, bắt lọc lại
     function invalidateFilter(msg) {
       filterToken++;
       parsedRows = [];
@@ -1079,41 +1236,31 @@
       document.getElementById('nv-filter-sum').textContent = msg || '';
     }
 
-    fillDefaultInputs(loadDefaults());
-    renderDefState(false);
-    if (!hasDefaults(loadDefaults())) document.getElementById('nv-def-box').open = true;
+    // ─── GÁN ĐỊA CHỈ CHO TỪNG NV ───
+    // rec.addrId: '' = theo text dán vào · id = địa chỉ trong sổ (thay cả 6 trường)
+    function applyAddr(rec) {
+      const a = findAddr(rec.addrId);
+      if (rec.addrId && !a) rec.addrId = '';
+      const src = a || rec.textAddr || {};
+      for (const [k] of DEF_FIELDS) rec[k] = String(src[k] || '').trim();
+      rec.addrErrors = addrMissing(rec);
+    }
+    // Trạng thái: bad (lỗi định danh/dữ liệu) · pending (đang tra) · addr (thiếu địa chỉ) · ok · done
+    function recomputeStatus(rec) {
+      if (rec.status === 'done') return;
+      const prev = rec.status;
+      if (rec.errors.length) { rec.status = 'bad'; rec.selected = false; }
+      else if (!rec.verified) rec.status = 'pending';
+      else if (rec.addrErrors.length) { rec.status = 'addr'; rec.selected = false; }
+      else { rec.status = 'ok'; if (prev !== 'ok') rec.selected = true; }
+    }
+    function addrOptions(selId) {
+      const bk = loadBook();
+      return '<option value="">— Theo text dán vào —</option>' + bk.list.map(a =>
+        `<option value="${a.id}" ${a.id === selId ? 'selected' : ''}>${a.id === bk.defaultId ? '⭐ ' : ''}${escHtml(addrLabel(a))} — ${escHtml(addrLine(a))}</option>`).join('');
+    }
 
-    overlay.querySelectorAll('.nv-def-inp').forEach(inp => inp.addEventListener('input', () => renderDefState(true)));
-    document.getElementById('nv-def-on').addEventListener('change', () => renderDefState(true));
-
-    document.getElementById('nv-def-save').addEventListener('click', () => {
-      const o = readDefaultInputs();
-      if (o.phone && !/^0\d{9,10}$/.test(o.phone.replace(/[\s.]/g, ''))) {
-        if (!confirm('SĐT "' + o.phone + '" có vẻ không đúng định dạng (0 + 9–10 số). Vẫn lưu?')) return;
-      }
-      saveDefaults(o);
-      renderDefState(false);
-      invalidateFilter(parsedRows.length ? 'Đã lưu địa chỉ mặc định — bấm Lọc dữ liệu lại.' : 'Đã lưu địa chỉ mặc định.');
-    });
-    document.getElementById('nv-def-clear').addEventListener('click', () => {
-      if (!confirm('Xoá địa chỉ nhận hồ sơ mặc định đã lưu?')) return;
-      const o = { enabled: true };
-      saveDefaults(o);
-      fillDefaultInputs(o);
-      renderDefState(false);
-      invalidateFilter(parsedRows.length ? 'Đã xoá địa chỉ mặc định — bấm Lọc dữ liệu lại.' : '');
-    });
-    // Lấy các trường địa chỉ ở phần dòng chung (trước ID đầu tiên) của text đang dán
-    document.getElementById('nv-def-pull').addEventListener('click', () => {
-      const { shared } = parseText(document.getElementById('nv-paste').value);
-      let n = 0;
-      overlay.querySelectorAll('.nv-def-inp').forEach(inp => {
-        const v = String(shared[inp.dataset.k] || '').trim();
-        if (v) { inp.value = v; n++; }
-      });
-      if (!n) { alert('Không thấy SĐT / người nhận / địa chỉ ở phần dòng chung (trước dòng ID đầu tiên).'); return; }
-      renderDefState(true);
-    });
+    renderBook();
 
     // ─── TIỆN ÍCH CHUỖI / NGÀY ───
     function stripAccents(s) {
@@ -1177,6 +1324,21 @@
       return m ? m[1] + '-' + m[2] + '-' + m[3] : '';
     }
 
+    // Dòng chỉ có mã NV, VD: "3154337" · "3154337 30/11/2026" · "3154337<TAB>Nguyễn Văn A<TAB>30/11/2026" (copy từ Excel)
+    // Phần còn lại sau mã còn chữ số lạ (VD "31899 05") → KHÔNG nhận, tránh trúng ID người khác
+    const DATE_TOKEN_RE = /(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}|\d{4}[\/\-.]\d{1,2}[\/\-.]\d{1,2})/;
+    function parseBareIdLine(line) {
+      const m = line.match(/^(?:(?:id|ma nv|mã nv)\s*[:：]?\s*)?(\d{5,10})(?=$|[\s\t,;|:\-–—])(.*)$/i);
+      if (!m) return null;
+      let rest = m[2];
+      let date = '';
+      const d = rest.match(DATE_TOKEN_RE);
+      if (d) { date = d[1]; rest = rest.replace(d[1], ' '); }
+      rest = rest.replace(/[\t,;|:\-–—]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (/\d/.test(rest)) return null;
+      return { id: m[1], name: rest, date };
+    }
+
     // Trả thêm `shared` để nút "Lấy từ text đã dán" dùng
     function parseText(raw) {
       const shared = blankRecord();
@@ -1210,6 +1372,13 @@
           continue;
         }
         if (pending) { assign(pending, line); pending = null; continue; }
+        const bare = parseBareIdLine(line);
+        if (bare) {
+          assign('id', bare.id);
+          if (bare.name) current.name = bare.name;
+          if (bare.date) current.lastDay = bare.date;
+          continue;
+        }
         ignored.push(line);
       }
       return { records, ignored, shared };
@@ -1257,27 +1426,23 @@
       return { ok: true, value: hit.value, label: hit.label };
     }
 
-    // Kiểm tra cục bộ 1 dòng; điền địa chỉ mặc định vào trường còn trống
-    function localPrepare(rec, cfg, seen, defs) {
+    // Kiểm tra cục bộ 1 dòng. Địa chỉ: text đủ 6 trường → theo text; thiếu → gán địa chỉ ⭐ mặc định (nếu bật)
+    function localPrepare(rec, cfg, seen, book) {
       rec.errors = [];
       rec.emp = null;
+      rec.verified = false;
       rec.selected = false;
       rec.creatorDefault = false;
-      rec.defaultUsed = [];
-      if (defs && defs.enabled !== false) {
-        for (const [k, label] of DEF_FIELDS) {
-          if (!String(rec[k] || '').trim() && String(defs[k] || '').trim()) {
-            rec[k] = String(defs[k]).trim();
-            rec.defaultUsed.push(label);
-          }
-        }
-      }
+      rec.textAddr = pickAddrFields(rec);
+      rec.addrId = (addrMissing(rec.textAddr).length && book.autoFill !== false && book.defaultId) ? book.defaultId : '';
+      rec.addrAuto = !!rec.addrId;
+      applyAddr(rec);
       if (!rec.creator) { rec.creator = 'Quản lý trực tiếp'; rec.creatorDefault = true; }
       if (!rec.id) rec.errors.push('Thiếu ID');
       else if (!rec.idOk) rec.errors.push('ID "' + rec.id + '" sai định dạng (chỉ gồm 5–10 chữ số)');
       else if (seen.has(rec.id)) rec.errors.push('Trùng ID ' + rec.id);
       else seen.add(rec.id);
-      if (!rec.name) rec.errors.push('Thiếu họ và tên');
+      rec.nameFromSys = !String(rec.name || '').trim();   // chỉ dán ID → lấy tên từ hồ sơ
       if (rec.startDay) {
         rec.startDate = parseDate(rec.startDay);
         if (!rec.startDate) rec.errors.push('Ngày bắt đầu nghỉ việc không hợp lệ');
@@ -1286,19 +1451,16 @@
         rec.lastDate = parseDate(rec.lastDay);
         if (!rec.lastDate) rec.errors.push('Ngày làm việc cuối cùng không hợp lệ');
         else rec.startDate = addDays(rec.lastDate, 1);
-      } else rec.errors.push('Thiếu ngày làm việc cuối cùng');
+      } else rec.errors.push('Thiếu ngày làm việc cuối cùng (thêm dòng chung "Ngày làm việc cuối cùng: dd/mm/yyyy" hoặc ghi sau ID)');
       const creator = matchCreator(cfg.creatorOptions, rec.creator);
       rec.creatorValue = creator.value;
       rec.creatorLabel = creator.label;
       if (!creator.ok) rec.errors.push('Người tạo "' + rec.creator + '" không khớp lựa chọn trên form');
       if (!cfg.ready) rec.errors.push('Chặn tạo phiếu: ' + cfg.blockers.join(' · '));
-      for (const [key, label] of [
-        ['reason', 'lý do nghỉ việc'], ['phone', 'SĐT nhận hồ sơ'], ['receiver', 'tên người nhận hồ sơ'],
-        ['street', 'số nhà, đường'], ['ward', 'phường/xã'], ['district', 'quận/huyện'], ['province', 'tỉnh/thành phố'],
-      ]) {
-        if (!String(rec[key] || '').trim()) rec.errors.push('Thiếu ' + label + (key !== 'reason' ? ' (hoặc lưu 📍 địa chỉ mặc định)' : ''));
-      }
-      rec.status = rec.errors.length ? 'bad' : 'pending';
+      if (!String(rec.reason || '').trim()) rec.errors.push('Thiếu lý do nghỉ việc');
+      // Thiếu địa chỉ KHÔNG chặn tra cứu — chọn địa chỉ trong sổ sau khi lọc
+      rec.status = '';
+      recomputeStatus(rec);
     }
 
     function empKey(e) { return String((e && (e.code != null ? e.code : e.employee_id)) || '').trim(); }
@@ -1498,8 +1660,10 @@
     function identityErrors(rec, emp) {
       const errs = [];
       if (emp.code !== rec.id) errs.push('Mã trả về (' + emp.code + ') khác mã nhập (' + rec.id + ')');
-      const nc = nameCheck(rec.name, emp.name);
-      if (!nc.ok) errs.push(nc.why.replace('%ID%', rec.id));
+      if (!rec.nameFromSys) {
+        const nc = nameCheck(rec.name, emp.name);
+        if (!nc.ok) errs.push(nc.why.replace('%ID%', rec.id));
+      }
       if (String(rec.unit || '').trim()) {
         const want = normName(rec.unit);
         const got = normName(emp.deptName || emp.deptCode || '');
@@ -1585,10 +1749,27 @@
     }
 
     // ─── RENDER ───
+    function renderBulk() {
+      const el = document.getElementById('nv-bulk');
+      const open = parsedRows.filter(r => r.status !== 'done');
+      if (!open.length) { el.innerHTML = ''; return; }
+      el.innerHTML = `<div class="nv-bulk">
+        <span style="font-weight:700;color:#92400e;">📍 Áp dụng 1 địa chỉ cho tất cả (${open.length} NV):</span>
+        <select class="ght-inp" id="nv-bulk-sel" style="flex:1;min-width:200px;padding:7px 10px;">${addrOptions(loadBook().defaultId)}</select>
+        <button class="nv-btn primary" id="nv-bulk-apply">Áp dụng</button>
+      </div>`;
+      document.getElementById('nv-bulk-apply').addEventListener('click', () => {
+        const id = document.getElementById('nv-bulk-sel').value;
+        for (const rec of open) { rec.addrId = id; rec.addrAuto = false; applyAddr(rec); recomputeStatus(rec); }
+        renderRows();
+      });
+    }
+
     function renderRows() {
+      renderBulk();
       const list = document.getElementById('nv-list');
       list.innerHTML = parsedRows.map((rec, i) => {
-        const cls = rec.status === 'done' ? 'done' : rec.status === 'ok' ? 'ok' : rec.status === 'bad' ? 'bad' : '';
+        const cls = rec.status === 'done' ? 'done' : rec.status === 'ok' ? 'ok' : rec.status === 'bad' ? 'bad' : rec.status === 'addr' ? 'warn' : '';
         const dateLine = rec.lastDate
           ? ('Ngày cuối <b>' + fmtVN(rec.lastDate) + '</b> → bắt đầu nghỉ <b>' + fmtVN(rec.startDate) + '</b>')
           : ('Bắt đầu nghỉ <b>' + fmtVN(rec.startDate) + '</b>');
@@ -1596,20 +1777,21 @@
           ? ('Hệ thống: <b>' + escHtml(rec.emp.name) + '</b> · ' + escHtml(rec.emp.jtName || rec.emp.jtCode || '') + ' · '
             + escHtml(rec.emp.deptName || rec.emp.deptCode || '') + '<br>Ngày vào làm: '
             + escHtml(fmtVN(normalizeDate(rec.emp.joinDate)) || rec.emp.joinDate))
-          : '';
-        const defLine = rec.defaultUsed && rec.defaultUsed.length
-          ? '<div style="color:#92400e;">📍 Dùng mặc định: ' + escHtml(rec.defaultUsed.join(', ')) + '</div>' : '';
+          : (rec.status === 'pending' ? '<span style="color:#888">🔍 Đang đối chiếu hồ sơ...</span>' : '');
+        const done = rec.status === 'done';
+        const addrPick = `<div class="nv-addr-pick">📍 <select class="nv-row-addr" data-i="${i}" ${done ? 'disabled' : ''}>${addrOptions(rec.addrId)}</select></div>
+          <div>${escHtml(rec.receiver || '—')} · ${escHtml(rec.phone || '—')}<br>${escHtml(addrLine(rec) || '—')}
+          ${rec.addrAuto ? ' <span class="nv-tag">tự gán mặc định</span>' : ''}</div>`;
+        const addrErr = rec.addrErrors && rec.addrErrors.length && !done
+          ? '<div style="color:#b45309;margin-top:2px;">⚠ Thiếu ' + escHtml(rec.addrErrors.join(', ')) + ' — chọn địa chỉ trong sổ</div>' : '';
         const err = rec.errors && rec.errors.length ? '<div style="color:#b91c1c;margin-top:4px;">' + escHtml(rec.errors.join(' · ')) + '</div>' : '';
         const note = rec.note ? '<div style="color:#166534;margin-top:4px;">' + escHtml(rec.note) + '</div>' : '';
-        const canCheck = rec.status === 'ok';
         return `<div class="nv-card ${cls}">
-          <input type="checkbox" data-i="${i}" ${rec.selected ? 'checked' : ''} ${canCheck ? '' : 'disabled'} style="margin-top:3px;" />
+          <input type="checkbox" data-i="${i}" ${rec.selected ? 'checked' : ''} ${rec.status === 'ok' ? '' : 'disabled'} style="margin-top:3px;" />
           <div class="meta">
-            <div><b>${escHtml(rec.id || '(không ID)')}</b> · ${escHtml(rec.name || '')}</div>
-            <div>${dateLine} · ${escHtml(rec.creatorLabel || rec.creator)}${rec.creatorDefault ? ' (mặc định)' : ''}</div>
-            <div>${escHtml(rec.reason || '')} · ${escHtml(rec.phone || '')} · ${escHtml(rec.receiver || '')}</div>
-            <div>${escHtml([rec.street, rec.ward, rec.district, rec.province].filter(Boolean).join(', '))}</div>
-            ${defLine}
+            <div><b>${escHtml(rec.id || '(không ID)')}</b> · ${escHtml(rec.name || '')}${rec.nameFromSys ? ' <span class="nv-tag" title="Chỉ dán ID — tên lấy từ hồ sơ, không đối chiếu">tên từ hệ thống</span>' : ''}</div>
+            <div>${dateLine} · ${escHtml(rec.creatorLabel || rec.creator)}${rec.creatorDefault ? ' (mặc định)' : ''} · ${escHtml(rec.reason || '')}</div>
+            ${addrPick}${addrErr}
             ${empLine ? '<div>' + empLine + '</div>' : ''}
             ${err}${note}
           </div>
@@ -1620,6 +1802,16 @@
           const rec = parsedRows[+el.dataset.i];
           if (rec && rec.status === 'ok') rec.selected = el.checked;
           refreshRunBtn();
+        });
+      });
+      // Chọn địa chỉ riêng cho từng NV
+      list.querySelectorAll('select.nv-row-addr').forEach(el => {
+        el.addEventListener('change', () => {
+          const rec = parsedRows[+el.dataset.i];
+          if (!rec || rec.status === 'done') return;
+          rec.addrId = el.value; rec.addrAuto = false;
+          applyAddr(rec); recomputeStatus(rec);
+          renderRows();
         });
       });
       refreshRunBtn();
@@ -1671,7 +1863,7 @@
     fab.addEventListener('click', () => {
       overlay.classList.add('open');
       fireTokenChange(); renderTokenBadge('nv');
-      fillDefaultInputs(loadDefaults()); renderDefState(false);
+      renderBook();
     });
     document.getElementById('nv-close').addEventListener('click', () => overlay.classList.remove('open'));
     overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
@@ -1680,6 +1872,12 @@
       const ta = document.getElementById('nv-paste');
       if (ta.value.trim() && !confirm('Thay nội dung đang dán bằng mẫu nhãn?')) return;
       ta.value = SAMPLE;
+      invalidateFilter('');
+    });
+    document.getElementById('nv-sample-ids').addEventListener('click', () => {
+      const ta = document.getElementById('nv-paste');
+      if (ta.value.trim() && !confirm('Thay nội dung đang dán bằng mẫu chỉ dán ID?')) return;
+      ta.value = SAMPLE_IDS;
       invalidateFilter('');
     });
     document.getElementById('nv-paste').addEventListener('input', () => invalidateFilter('Nội dung đã đổi — bấm Lọc dữ liệu lại.'));
@@ -1697,8 +1895,8 @@
         const { records, ignored } = parseText(document.getElementById('nv-paste').value);
         if (!records.length) { parsedRows = []; renderRows(); sum.textContent = 'Không thấy dòng ID. Mỗi nhân viên cần một dòng ID:'; return; }
         const seen = new Set();
-        const defs = loadDefaults();
-        records.forEach(rec => localPrepare(rec, cfg, seen, defs));
+        const book = loadBook();
+        records.forEach(rec => localPrepare(rec, cfg, seen, book));
         renderMapping(cfg);
         parsedRows = records;
         renderRows();
@@ -1712,17 +1910,19 @@
             if (myToken !== filterToken) return;
             rec.emp = emp;
             const errs = identityErrors(rec, emp);
-            if (errs.length) { rec.errors.push(...errs); rec.status = 'bad'; }
-            else { rec.status = 'ok'; rec.selected = true; }
+            if (errs.length) rec.errors.push(...errs);
+            else rec.verified = true;
+            if (rec.nameFromSys) rec.name = emp.name;
           } catch (e) {
-            rec.errors.push(e.message); rec.status = 'bad';
+            rec.errors.push(e.message);
           }
+          recomputeStatus(rec);
           renderRows();
         }
         const ok = parsedRows.filter(r => r.status === 'ok').length;
-        const usedDef = parsedRows.filter(r => r.defaultUsed && r.defaultUsed.length).length;
-        sum.textContent = 'Hợp lệ ' + ok + ' · loại ' + (parsedRows.length - ok) + ' / ' + parsedRows.length
-          + (usedDef ? ' · ' + usedDef + ' dòng dùng 📍 địa chỉ mặc định' : '')
+        const needAddr = parsedRows.filter(r => r.status === 'addr').length;
+        sum.textContent = 'Hợp lệ ' + ok + (needAddr ? ' · ⚠ ' + needAddr + ' NV cần chọn địa chỉ' : '')
+          + ' · loại ' + (parsedRows.length - ok - needAddr) + ' / ' + parsedRows.length
           + (ignored.length ? ' · bỏ qua ' + ignored.length + ' dòng không nhận ra' : '')
           + (cfg.creatorOptions && cfg.creatorOptions.length ? ' · Người tạo: ' + cfg.creatorOptions.map(o => o.label).join(' / ') : '');
       } catch (e) {
@@ -1735,7 +1935,8 @@
     document.getElementById('nv-run').addEventListener('click', async () => {
       const todo = parsedRows.filter(r => r.selected && r.status === 'ok');
       if (!todo.length) return;
-      const preview = todo.slice(0, 10).map(r => r.id + ' · ' + r.emp.name + ' · ' + (r.emp.deptName || r.emp.deptCode || '') + '  → nghỉ ' + fmtVN(r.startDate)).join('\n');
+      const preview = todo.slice(0, 10).map(r => r.id + ' · ' + r.emp.name + ' → nghỉ ' + fmtVN(r.startDate)
+        + '\n     📍 ' + (findAddr(r.addrId) ? addrLabel(findAddr(r.addrId)) : 'theo text') + ': ' + addrLine(r)).join('\n');
       const more = todo.length > 10 ? '\n... và ' + (todo.length - 10) + ' người nữa' : '';
       let sample = '';
       try {
@@ -1758,7 +1959,7 @@
         document.getElementById('nv-prog-txt').textContent = 'Đang tạo phiếu ' + rec.id + '...';
         log('━━ [' + (i + 1) + '/' + todo.length + '] ' + rec.id + ' - ' + rec.name + ' ━━', 'wrn');
         log('  Bắt đầu nghỉ ' + fmtVN(rec.startDate) + ' · vào làm ' + (rec.emp.joinDate || '') + ' · người tạo: ' + rec.creatorLabel
-          + (rec.defaultUsed.length ? ' · 📍 mặc định: ' + rec.defaultUsed.join(', ') : ''), 'inf');
+          + ' · 📍 ' + (findAddr(rec.addrId) ? addrLabel(findAddr(rec.addrId)) : 'theo text'), 'inf');
         try {
           const code = await createForm(rec);
           rec.status = 'done'; rec.selected = false; rec.note = 'Mã phiếu: ' + code;
