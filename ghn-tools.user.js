@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN Tools — Miễn Phạt Check-in + Nghỉ Việc Hàng Loạt
 // @namespace    https://noibo.ghn.vn/
-// @version      3.2.2
+// @version      3.2.3
 // @description  Gộp 2 tool: (1) Miễn phạt check-in hàng loạt, (2) Nghỉ việc hàng loạt. Token dùng chung, bắt token từ request của trang. Nghỉ việc có địa chỉ nhận hồ sơ mặc định (lưu 1 lần).
 // @author       GHN Tool
 // @match        https://noibo.ghn.vn/*
@@ -19,6 +19,10 @@
 // ==/UserScript==
 
 /*
+ * THAY ĐỔI v3.2.3
+ * - Sửa lỗi không bấm được các nút của trang gần nút Trợ năng: khung menu vô hình (~250×250px) chặn click.
+ *   Nay chỉ nút tròn nhận click; mục menu chỉ nhận click khi menu đang mở.
+ *
  * THAY ĐỔI v3.2.2 (bản sửa)
  * - Dòng "<ID> <chữ>" (VD "199559 Nghỉ ngang"): chữ sau ID = LÝ DO nghỉ việc, không còn bị hiểu là họ tên
  *   (trước đây gây lỗi "Tên không khớp hồ sơ"). Chữ trùng đúng tên hồ sơ → bỏ qua.
@@ -409,7 +413,8 @@
     .nv-def-foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:0 12px 12px;}
 
     /* ── NÚT TRỢ NĂNG ── */
-    #ghn-hub{position:fixed;right:24px;bottom:24px;z-index:999999;font-family:'Segoe UI',Arial,sans-serif;display:flex;flex-direction:column;align-items:flex-end;gap:10px;}
+    #ghn-hub{position:fixed;right:24px;bottom:24px;z-index:999999;font-family:'Segoe UI',Arial,sans-serif;display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:none;}
+    #ghn-hub-btn{pointer-events:auto;}
     #ghn-hub-btn{width:58px;height:58px;border-radius:50%;border:none;cursor:pointer;color:#fff;font-size:26px;
       background:linear-gradient(135deg,#e8471a,#9a3412);box-shadow:0 6px 22px rgba(200,60,20,.45);
       display:flex;align-items:center;justify-content:center;transition:transform .25s,box-shadow .2s;}
@@ -420,7 +425,9 @@
     #ghn-hub:not(.open) #ghn-hub-btn:hover + #ghn-hub-tip{opacity:1;}
     #ghn-hub-menu{display:flex;flex-direction:column;gap:8px;align-items:flex-end;
       opacity:0;transform:translateY(12px) scale(.96);pointer-events:none;transition:opacity .2s,transform .2s;}
-    #ghn-hub.open #ghn-hub-menu{opacity:1;transform:none;pointer-events:all;}
+    #ghn-hub-menu{visibility:hidden;}
+    #ghn-hub.open #ghn-hub-menu{opacity:1;transform:none;visibility:visible;}
+    #ghn-hub.open .ghn-hub-item{pointer-events:auto;}
     .ghn-hub-head{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#fff;background:rgba(26,26,46,.85);padding:4px 10px;border-radius:6px;}
     .ghn-hub-item{display:flex;align-items:center;gap:12px;min-width:250px;padding:10px 14px 10px 10px;border-radius:14px;border:none;cursor:pointer;
       background:#fff;box-shadow:0 6px 24px rgba(0,0,0,.18);text-align:left;transition:transform .15s,box-shadow .15s;}
@@ -441,7 +448,7 @@
   whenBody(() => {
     // Còn script cũ đang chạy → trùng ID DOM, có thể tạo phiếu 2 lần
     if (document.getElementById('ghn-fab') || document.getElementById('ghn-nv-fab')) {
-      alert('⚠️ GHN Tools v3.2.2: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.2.2", rồi tải lại trang.');
+      alert('⚠️ GHN Tools v3.2.3: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.2.3", rồi tải lại trang.');
       return;
     }
     GM_addStyle(CSS);
@@ -467,7 +474,7 @@
     hub.id = 'ghn-hub';
     hub.innerHTML = `
       <div id="ghn-hub-menu" role="menu" aria-label="Trợ năng GHN">
-        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.2.2</div>
+        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.2.3</div>
         <div class="ghn-hub-tok" id="ghn-hub-tok">🔑 Đang kiểm tra token...</div>
         ${FEATURES.map((f, i) => `
           <button class="ghn-hub-item" role="menuitem" data-i="${i}">
@@ -530,7 +537,7 @@
           <div class="gh-logo">GHN</div>
           <div>
             <div class="gh-title">Miễn Phạt Check-in Hàng Loạt</div>
-            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.2.2</b> · tự kiểm tra tên NV khi thêm</div>
+            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.2.3</b> · tự kiểm tra tên NV khi thêm</div>
           </div>
           <button class="gh-x" id="gh-close">✕</button>
         </div>
@@ -944,7 +951,7 @@
     // ─── SỔ ĐỊA CHỈ NHẬN HỒ SƠ (nhiều địa chỉ, lưu GM_setValue, dùng mãi về sau) ───
     // Cấu trúc: { list:[{id,name,receiver,phone,street,ward,district,province}], defaultId, autoFill }
     const BOOK_KEY = 'ghn_nv_addr_book_v2';
-    const OLD_KEY  = 'ghn_nv_default_addr_v1';   // bản v3.2.2 chỉ lưu 1 địa chỉ → tự chuyển sang sổ
+    const OLD_KEY  = 'ghn_nv_default_addr_v1';   // bản v3.2.3 chỉ lưu 1 địa chỉ → tự chuyển sang sổ
     const DEF_FIELDS = [
       ['receiver', 'Tên người nhận hồ sơ', 'VD: Phan Văn Quân'],
       ['phone', 'SĐT nhận hồ sơ', 'VD: 0901234567'],
@@ -977,7 +984,7 @@
       let b = gmGet(BOOK_KEY);
       if (!b || !Array.isArray(b.list)) {
         b = { list: [], defaultId: '', autoFill: true };
-        const old = gmGet(OLD_KEY);                       // chuyển địa chỉ cũ (v3.2.2) vào sổ
+        const old = gmGet(OLD_KEY);                       // chuyển địa chỉ cũ (v3.2.3) vào sổ
         if (old && !addrMissing(old).length) {
           const a = Object.assign({ id: newAddrId(), name: 'Địa chỉ mặc định' }, pickAddrFields(old));
           b.list.push(a); b.defaultId = a.id; b.autoFill = old.enabled !== false;
@@ -1014,7 +1021,7 @@
           <div class="nv-logo">NV</div>
           <div>
             <div class="nv-title">Nghỉ Việc Hàng Loạt</div>
-            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.2.2</b></div>
+            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.2.3</b></div>
           </div>
           <button class="nv-x" id="nv-close">✕</button>
         </div>
