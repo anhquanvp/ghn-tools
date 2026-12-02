@@ -37,3 +37,15 @@ Script **tự cập nhật** khi có bản mới (Tampermonkey kiểm tra địn
 - Nếu còn cài script cũ (*GHN Bulk Miễn Phạt Check-in*, *GHN Bulk Nghỉ Việc*) → **tắt/xoá** đi, chỉ giữ *GHN Tools*.
 - Script không lưu và không gửi token ra ngoài; chỉ gọi API `online-gateway.ghn.vn` bằng phiên đăng nhập của chính người dùng.
 - Luôn kiểm tra hộp xác nhận trước khi tạo phiếu hàng loạt.
+
+---
+
+# 📊 GHN Ticket Dashboard (TNT)
+
+Dashboard phiếu `noibo.ghn.vn/ghn-ticket`: KPI & biểu đồ, chi tiết/phản hồi phiếu, **tự gán chuyến Lastmile**, báo **Gtalk** về chat riêng, tra đơn/POD/in đơn, **💸 Phiếu bị phạt** (SLA 2h, 20.000đ/giờ trễ).
+
+### 👉 [CÀI ĐẶT GHN TICKET DASHBOARD](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-ticket-dashboard.user.js)
+
+- Cần Tampermonkey như mục trên; script **tự cập nhật** từ link này.
+- Mở `noibo.ghn.vn/ghn-ticket` → nút **📊** góc phải dưới. Để tự gán chuyến: mở thêm 1 tab `nhanh.ghn.vn` (Lastmile).
+- Nếu trước đây cài bằng file tay: xoá bản cũ trong Tampermonkey rồi cài lại từ link trên để nhận cập nhật tự động.
