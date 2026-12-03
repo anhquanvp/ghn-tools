@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN Ticket Dashboard + Tự gán chuyến (TNT)
 // @namespace    ghn-tnt-ops
-// @version      2.17.1
+// @version      2.17.2
 // @description  Dashboard phiếu GHN (lọc chéo, SLA, chi tiết, phản hồi phiếu) + tự gán chuyến Lastmile khi có phiếu CSKH mới, tự phản hồi phiếu.
 // @author       Phan Văn Quân
 // @match        https://noibo.ghn.vn/*
@@ -982,10 +982,13 @@
         const d = new Date(created); const h = d.getHours() + d.getMinutes() / 60;
         start = h < PEN.START_H ? atHour(created, PEN.START_H) : h < cut ? created : atHour(created, PEN.START_H, 1);
       }
-      const deadline = start + PEN.SLA_H * 3600e3;
+      // HẠN SLA = "Hạn xử lý" của phiếu trên hệ thống (close_escalation_at…); thiếu mới tự tính theo cut-off + 2 giờ
+      const sysDl = isFinite(r._deadlineTs) ? r._deadlineTs : null;
+      const deadline = sysDl || start + PEN.SLA_H * 3600e3;
+      if (!sysDl) note = [note, 'phiếu không có Hạn xử lý – tự tính theo cut-off + 2 giờ'].filter(Boolean).join(' · ');
       const closeAt = r.close_at ? Date.parse(r.close_at) : null;
       const closed = !!(r._closed && closeAt);
-      const month = ymd(new Date(start)).slice(0, 7);
+      const month = ymd(new Date(deadline)).slice(0, 7);
       // Phiếu CHƯA ĐÓNG: chưa tính phạt; chỉ ghi nhận đang quá hạn bao nhiêu giờ để cảnh báo xử lý
       if (!closed) {
         const lateNow = Math.max(0, now - deadline);
@@ -2022,7 +2025,7 @@
       const list = fined.slice().sort((a, b) => b.p.fine - a.p.fine || b.p.hours - a.p.hours);
       return sec('💸 Phiếu bị phạt – tổng quan', `${S.server.from} → ${S.server.to} · ${num(all.length)} phiếu Hối giao/lấy/trả/luân chuyển · <span id="ghnd-penload">${penSrcNote()}</span>`,
           `<div class="kpis">
-            ${k('Phiếu bị phạt', num(fined.length), 'quá hạn SLA rồi mới đóng phiếu', 'sla-overdue')}
+            ${k('Phiếu bị phạt', num(fined.length), 'đóng sau Hạn xử lý', 'sla-overdue')}
             ${k('Quá hạn – chưa đóng', num(pending.length), 'chưa tính phạt · đóng sau sẽ bị phạt', pending.length ? 'sla-soon' : '')}
             ${k('Tổng giờ trễ', num(fined.reduce((a, { p }) => a + p.hours, 0)), 'lẻ phút làm tròn lên 1 giờ')}
             ${k('Tiền phạt / 1 NV', money(totalCapped), 'đã áp trần 200.000đ/phiếu và 3.000.000đ/tháng', 'sla-overdue')}
@@ -2034,22 +2037,22 @@
             bcRows.map((o) => `<tr data-penwh="${esc(o.wh)}"><td>${esc(o.wh)}</td><td>${num(o.n)}</td><td class="${o.open ? 'sla-soon' : ''}">${num(o.open)}</td><td>${num(o.hours)}</td><td>${money(o.sum)}</td><td><b class="sla-overdue">${money(o.capped)}</b></td></tr>`).join('')
           }</tbody></table></div>` : '<div class="muted">Không có phiếu bị phạt 🎉</div>') +
         `<section class="sec"><div class="sh"><h2>Danh sách phiếu bị phạt (${num(list.length)})</h2><span style="display:flex;gap:8px"><input id="ghnd-q" placeholder="Tìm mã phiếu / mã đơn / BC…" value="${esc(S.q)}" style="width:240px"><button id="ghnd-pencsv" class="ghost">⬇ CSV phiếu phạt</button></span></div><div class="sb">
-          <div style="max-height:620px;overflow:auto"><table><thead><tr><th>Phiếu</th><th>Mã đơn</th><th>Loại</th><th>Bưu cục</th><th>Tạo lúc</th><th>Bắt đầu SLA</th><th>Hạn SLA</th><th>Đóng lúc</th><th>Giờ trễ</th><th>Phạt/NV</th></tr></thead><tbody>${
+          <div style="max-height:620px;overflow:auto"><table><thead><tr><th>Phiếu</th><th>Mã đơn</th><th>Loại</th><th>Bưu cục</th><th>Tạo lúc</th><th>Hạn xử lý</th><th>Đóng lúc</th><th>Giờ trễ</th><th>Phạt/NV</th></tr></thead><tbody>${
           list.slice(0, 500).map(({ r, p }) => `<tr data-id="${r.id}"><td class="num">${esc(r.number)}</td><td>${esc(r._orderCode || '')}</td><td>${PEN_TYPE_VI[p.type]}${p.heavy ? ' <span class="muted">· kho nặng</span>' : ''}</td><td>${esc(r._wh)}</td>
-            <td>${dt(Date.parse(r.created_at))}</td><td>${dt(p.start)}</td><td>${dt(p.deadline)}</td><td>${dt(p.closeAt)}</td>
+            <td>${dt(Date.parse(r.created_at))}</td><td>${dt(p.deadline)}</td><td>${dt(p.closeAt)}</td>
             <td><b>${num(p.hours)}</b></td><td><b class="sla-overdue">${money(p.fine)}</b>${p.raw > PEN.CAP_TICKET ? `<div class="muted" style="font-size:11px">${money(p.raw)} → trần</div>` : ''}${p.note ? `<div class="muted" style="font-size:11px">${esc(p.note)}</div>` : ''}</td></tr>`).join('')
           }</tbody></table></div>
           ${list.length > 500 ? `<div class="muted">Hiển thị 500/${num(list.length)} phiếu – tải CSV để xem đủ</div>` : ''}</div></section>` +
         (pending.length ? sec(`⏳ Quá hạn SLA – chưa đóng (${num(pending.length)})`, 'chưa tính phạt – cần xử lý & đóng sớm; đóng phiếu lúc nào thì tính phạt theo giờ trễ đến lúc đó',
-          `<div style="max-height:360px;overflow:auto"><table><thead><tr><th>Phiếu</th><th>Mã đơn</th><th>Loại</th><th>Bưu cục</th><th>Bắt đầu SLA</th><th>Hạn SLA</th><th>Đã quá hạn</th><th>Phạt nếu đóng bây giờ</th></tr></thead><tbody>${
+          `<div style="max-height:360px;overflow:auto"><table><thead><tr><th>Phiếu</th><th>Mã đơn</th><th>Loại</th><th>Bưu cục</th><th>Hạn xử lý</th><th>Đã quá hạn</th><th>Phạt nếu đóng bây giờ</th></tr></thead><tbody>${
             pending.slice(0, 300).map(({ r, p }) => `<tr data-id="${r.id}"><td class="num">${esc(r.number)}</td><td>${esc(r._orderCode || '')}</td><td>${PEN_TYPE_VI[p.type]}${p.heavy ? ' <span class="muted">· kho nặng</span>' : ''}</td><td>${esc(r._wh)}</td>
-              <td>${dt(p.start)}</td><td>${dt(p.deadline)}</td><td><b class="sla-soon">${num(p.pendHours)} giờ</b></td><td class="muted">${money(Math.min(p.pendHours * PEN.PER_H, PEN.CAP_TICKET))}</td></tr>`).join('')
+              <td>${dt(p.deadline)}</td><td><b class="sla-soon">${num(p.pendHours)} giờ</b></td><td class="muted">${money(Math.min(p.pendHours * PEN.PER_H, PEN.CAP_TICKET))}</td></tr>`).join('')
           }</tbody></table></div>`) : '') +
         sec('Quy định áp dụng', 'Chính sách phạt phiếu Hối giao/lấy/trả/luân chuyển', `<div class="muted" style="line-height:1.7">
-          • Chỉ tính phạt khi phiếu <b>quá hạn SLA rồi mới đóng</b>; phiếu chưa đóng hiện ở mục "Quá hạn – chưa đóng" (chưa phạt).<br>
+          • Hạn SLA = <b>Hạn xử lý</b> của phiếu trên hệ thống. Chỉ tính phạt khi phiếu <b>đóng sau Hạn xử lý</b>; phiếu chưa đóng hiện ở mục "Quá hạn – chưa đóng" (chưa phạt).<br>
           • SLA 02 giờ · 20.000đ cho mỗi giờ trễ, tính cho từng NV thuộc đối tượng áp dụng tại BC/Kho; lẻ phút làm tròn thành 01 giờ.<br>
           • Cut-off BC / Kho KH lớn: Hối lấy 16:00 · Hối giao (gồm GTBTT, GT1P) 13:00 · Hối trả 13:00. Kho Giao Hàng Nặng: Hối lấy 09:00 · Hối giao 09:00 · Hối trả không áp dụng.<br>
-          • Bắt đầu tính SLA: tạo trước 07:00 → từ 07:00; từ 07:00 đến trước cut-off → từ lúc tạo; từ cut-off → 07:00 ngày kế tiếp. Luân chuyển: từ lúc kho tiếp nhận.<br>
+          • Chỉ khi phiếu KHÔNG có Hạn xử lý mới tự tính: tạo trước 07:00 → từ 07:00; từ 07:00 đến trước cut-off → từ lúc tạo; từ cut-off → 07:00 ngày kế tiếp. Luân chuyển: từ lúc kho tiếp nhận.<br>
           • Trần: 200.000đ/NV/phiếu và 3.000.000đ/NV/tháng. Ví dụ trễ 28 giờ = 560.000đ → áp trần 200.000đ; BC có 3 NVXL + 1 QLKV thì mỗi người 200.000đ.<br>
           • Tool coi mọi ngày là ngày làm việc (chưa trừ nghỉ lễ). Kho Giao Hàng Nặng nhận biết theo tên kho có chữ "nặng" hoặc mã khai báo trong ⚙️ Cài đặt.</div>`);
     }
@@ -2058,8 +2061,8 @@
       if (b) b.onclick = () => {
         const rows = penaltyRows().filter(({ p }) => p.fine > 0).sort((a, c) => c.p.fine - a.p.fine);
         const t = (ts) => (ts ? new Date(ts).toLocaleString('vi-VN') : '');
-        const lines = [['Phiếu', 'Mã đơn', 'Loại', 'Kho nặng', 'Bưu cục', 'Tạo lúc', 'Bắt đầu SLA', 'Hạn SLA', 'Đóng lúc', 'Trạng thái', 'Giờ trễ', 'Phạt chưa trần', 'Phạt/NV', 'Ghi chú']]
-          .concat(rows.map(({ r, p }) => [r.number, r._orderCode || '', PEN_TYPE_VI[p.type], p.heavy ? 'x' : '', r._wh, t(Date.parse(r.created_at)), t(p.start), t(p.deadline),
+        const lines = [['Phiếu', 'Mã đơn', 'Loại', 'Kho nặng', 'Bưu cục', 'Tạo lúc', 'Hạn xử lý', 'Đóng lúc', 'Trạng thái', 'Giờ trễ', 'Phạt chưa trần', 'Phạt/NV', 'Ghi chú']]
+          .concat(rows.map(({ r, p }) => [r.number, r._orderCode || '', PEN_TYPE_VI[p.type], p.heavy ? 'x' : '', r._wh, t(Date.parse(r.created_at)), t(p.deadline),
             t(p.closeAt), 'Đã đóng sau hạn', p.hours, p.raw, p.fine, p.note]));
         const csv = '﻿' + lines.map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
         const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
