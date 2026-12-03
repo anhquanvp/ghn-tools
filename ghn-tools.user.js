@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN Tools — Miễn Phạt Check-in + Nghỉ Việc Hàng Loạt
 // @namespace    https://noibo.ghn.vn/
-// @version      3.2.3
+// @version      3.2.4
 // @description  Gộp 2 tool: (1) Miễn phạt check-in hàng loạt, (2) Nghỉ việc hàng loạt. Token dùng chung, bắt token từ request của trang. Nghỉ việc có địa chỉ nhận hồ sơ mặc định (lưu 1 lần).
 // @author       GHN Tool
 // @match        https://noibo.ghn.vn/*
@@ -19,6 +19,9 @@
 // ==/UserScript==
 
 /*
+ * THAY ĐỔI v3.2.4
+ * - Miễn phạt check-in: cho phép tạo phiếu cho CHÍNH MÌNH (ngoài cấp dưới trực tiếp). Nghỉ việc vẫn chặn.
+ *
  * THAY ĐỔI v3.2.3
  * - Sửa lỗi không bấm được các nút của trang gần nút Trợ năng: khung menu vô hình (~250×250px) chặn click.
  *   Nay chỉ nút tròn nhận click; mục menu chỉ nhận click khi menu đang mở.
@@ -273,11 +276,15 @@
   }
 
   // Ném lỗi nếu NV KHÔNG phải cấp dưới trực tiếp của người dùng → KHÔNG tạo phiếu
-  async function ensureManagedByMe(empCode, empNameText) {
+  // opts.allowSelf = true → cho phép NV chính là người dùng (dùng cho Miễn phạt check-in)
+  async function ensureManagedByMe(empCode, empNameText, opts) {
     const me = getMe();
     if (!me) throw new Error('Chưa đăng nhập noibo — không xác định được người dùng');
     const code = String(empCode);
-    if (code === me.code) throw new Error('Không tạo phiếu cho chính mình (' + me.code + ')');
+    if (code === me.code) {
+      if (opts && opts.allowSelf) return { level: 0, self: true };
+      throw new Error('Không tạo phiếu cho chính mình (' + me.code + ')');
+    }
     const m = await getManager(code);
     if (!m.code) throw new Error('⛔ ' + code + (empNameText ? ' - ' + empNameText : '') + ': hồ sơ không có cấp trên trực tiếp — không tạo phiếu');
     if (m.code !== me.code) {
@@ -448,7 +455,7 @@
   whenBody(() => {
     // Còn script cũ đang chạy → trùng ID DOM, có thể tạo phiếu 2 lần
     if (document.getElementById('ghn-fab') || document.getElementById('ghn-nv-fab')) {
-      alert('⚠️ GHN Tools v3.2.3: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.2.3", rồi tải lại trang.');
+      alert('⚠️ GHN Tools v3.2.4: phát hiện script cũ (Miễn phạt v2.x / Nghỉ việc v1.x) đang chạy.\nVào Tampermonkey → TẮT 2 script cũ, chỉ giữ "GHN Tools v3.2.4", rồi tải lại trang.');
       return;
     }
     GM_addStyle(CSS);
@@ -474,7 +481,7 @@
     hub.id = 'ghn-hub';
     hub.innerHTML = `
       <div id="ghn-hub-menu" role="menu" aria-label="Trợ năng GHN">
-        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.2.3</div>
+        <div class="ghn-hub-head">⚡ Trợ năng GHN · v3.2.4</div>
         <div class="ghn-hub-tok" id="ghn-hub-tok">🔑 Đang kiểm tra token...</div>
         ${FEATURES.map((f, i) => `
           <button class="ghn-hub-item" role="menuitem" data-i="${i}">
@@ -537,7 +544,7 @@
           <div class="gh-logo">GHN</div>
           <div>
             <div class="gh-title">Miễn Phạt Check-in Hàng Loạt</div>
-            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.2.3</b> · tự kiểm tra tên NV khi thêm</div>
+            <div class="gh-sub">Quy Trình Vận Hành · <b style="color:#e8471a">v3.2.4</b> · tự kiểm tra tên NV khi thêm</div>
           </div>
           <button class="gh-x" id="gh-close">✕</button>
         </div>
@@ -657,7 +664,7 @@
         row._emp = emp;
         statusEl.innerHTML = `✅ <b>${escHtml(emp.name)}</b> · ${escHtml(emp.jtName || emp.jtCode)} · ${escHtml(emp.deptName || emp.deptCode)}`
           + (emp.mgrCode ? '' : ' · <span style="color:#d97706">⚠ thiếu cấp trên</span>')
-          + ' · <span style="color:#166534">👥 cấp dưới trực tiếp</span>';
+          + (emp.mgrLevel === 0 ? ' · <span style="color:#1d4ed8">👤 chính bạn</span>' : ' · <span style="color:#166534">👥 cấp dưới trực tiếp</span>');
         inp.classList.add('ok'); inp.classList.remove('err');
         return emp;
       } catch (e) {
@@ -761,7 +768,7 @@
       });
       if (!emp.jtCode || !emp.deptCode)
         throw new Error(`${emp.code} - ${emp.name}: thiếu ${[!emp.jtCode && 'chức danh', !emp.deptCode && 'đơn vị'].filter(Boolean).join(', ')}`);
-      emp.mgrLevel = (await ensureManagedByMe(emp.code, emp.name)).level;   // không thuộc quyền → throw
+      emp.mgrLevel = (await ensureManagedByMe(emp.code, emp.name, { allowSelf: true })).level;   // chính mình hoặc cấp dưới trực tiếp
       return emp;
     }
 
@@ -848,7 +855,7 @@
         try {
           let emp = row._emp && row._emp.code === empId ? row._emp : null;
           if (!emp) { log('  🔍 Tra cứu NV...', 'inf'); emp = await resolveEmployee(empId); row._emp = emp; }
-          await ensureManagedByMe(emp.code, emp.name);
+          await ensureManagedByMe(emp.code, emp.name, { allowSelf: true });
           log('  📤 Upload ảnh...', 'inf');
           const fileId = await uploadFile(sharedFile);
           log(`  ✅ file_id: ${fileId}`, 'ok');
@@ -951,7 +958,7 @@
     // ─── SỔ ĐỊA CHỈ NHẬN HỒ SƠ (nhiều địa chỉ, lưu GM_setValue, dùng mãi về sau) ───
     // Cấu trúc: { list:[{id,name,receiver,phone,street,ward,district,province}], defaultId, autoFill }
     const BOOK_KEY = 'ghn_nv_addr_book_v2';
-    const OLD_KEY  = 'ghn_nv_default_addr_v1';   // bản v3.2.3 chỉ lưu 1 địa chỉ → tự chuyển sang sổ
+    const OLD_KEY  = 'ghn_nv_default_addr_v1';   // bản v3.2.4 chỉ lưu 1 địa chỉ → tự chuyển sang sổ
     const DEF_FIELDS = [
       ['receiver', 'Tên người nhận hồ sơ', 'VD: Phan Văn Quân'],
       ['phone', 'SĐT nhận hồ sơ', 'VD: 0901234567'],
@@ -984,7 +991,7 @@
       let b = gmGet(BOOK_KEY);
       if (!b || !Array.isArray(b.list)) {
         b = { list: [], defaultId: '', autoFill: true };
-        const old = gmGet(OLD_KEY);                       // chuyển địa chỉ cũ (v3.2.3) vào sổ
+        const old = gmGet(OLD_KEY);                       // chuyển địa chỉ cũ (v3.2.4) vào sổ
         if (old && !addrMissing(old).length) {
           const a = Object.assign({ id: newAddrId(), name: 'Địa chỉ mặc định' }, pickAddrFields(old));
           b.list.push(a); b.defaultId = a.id; b.autoFill = old.enabled !== false;
@@ -1021,7 +1028,7 @@
           <div class="nv-logo">NV</div>
           <div>
             <div class="nv-title">Nghỉ Việc Hàng Loạt</div>
-            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.2.3</b></div>
+            <div class="nv-sub">[HR] Quy Trình Nghỉ Việc · <b style="color:#b45309">v3.2.4</b></div>
           </div>
           <button class="nv-x" id="nv-close">✕</button>
         </div>
