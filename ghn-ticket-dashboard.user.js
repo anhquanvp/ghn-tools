@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN Ticket Dashboard + Tự gán chuyến (TNT)
 // @namespace    ghn-tnt-ops
-// @version      2.17.0
+// @version      2.17.1
 // @description  Dashboard phiếu GHN (lọc chéo, SLA, chi tiết, phản hồi phiếu) + tự gán chuyến Lastmile khi có phiếu CSKH mới, tự phản hồi phiếu.
 // @author       Phan Văn Quân
 // @match        https://noibo.ghn.vn/*
@@ -1446,20 +1446,26 @@
         (r.type === 'PICK' || r.type === 'RETURN') && o.sender ? `📤 Người gửi: ${esc(o.sender.name)}${o.sender.phone ? ' · 📞 ' + esc(o.sender.phone) : ''}${o.sender.shop && o.sender.shop !== o.sender.name ? ' · Shop ' + esc(o.sender.shop) : ''}` : '',
         r.type === 'PICK' && o.sender && o.sender.address ? `📍 Lấy tại: ${esc(o.sender.address)}` : '',
         r.type === 'RETURN' && o.ret && (o.ret.name !== (o.sender || {}).name || o.ret.phone !== (o.sender || {}).phone) ? `↩️ Trả cho: ${esc(o.ret.name)}${o.ret.phone ? ' · 📞 ' + esc(o.ret.phone) : ''}` : '',
-        (o.name || o.phone) ? `👤 Người nhận: ${esc(o.name || '')}${o.phone ? ' · 📞 ' + esc(o.phone) : ''}` : '',
-        (o.address || o.area) ? `📍 Giao tới: ${esc([o.address, o.area].filter(Boolean).join(' – '))}` : '',
+        r.type === 'PICK' && !o.sender ? '📤 Người gửi: (chưa lấy được thông tin – mở phiếu để xem)' : '',
+        r.type !== 'PICK' && (o.name || o.phone) ? `👤 Người nhận: ${esc(o.name || '')}${o.phone ? ' · 📞 ' + esc(o.phone) : ''}` : '', // đơn LẤY: không gửi người nhận
+        r.type !== 'PICK' && (o.address || o.area) ? `📍 Giao tới: ${esc([o.address, o.area].filter(Boolean).join(' – '))}` : '',
         o.cod ? `💰 COD ${esc(money(o.cod))}` : '', o.note ? `📝 ${esc(o.note)}` : '',
         `🔗 <a href="${ticketUrl(job.ticketId)}">Link phiếu</a>`].filter(Boolean).join('\n');
     }
+    /** Phiếu Hối lấy (theo lý do phiếu) */
+    const isPickTicket = (t) => /Hối\s*lấy/i.test(String(t.ly_do_hoi_giao_lay_tra || ''));
     /** Nội dung tin phiếu mới */
-    function gtTicketMsg(t, oi) {
+    function gtTicketMsg(t, oi, sender) {
       const reason = REASON_FIELDS.map((k) => t[k]).find((v) => v && String(v).trim()) || '';
       const codes = ticketOrders(t).map((o) => o.order_code);
       const orderTxt = codes.length ? ` · Đơn <b>${esc(codes[0])}</b>${codes.length > 1 ? ` +${codes.length - 1}` : ''}` : '';
       const txt = String(t.reason || '').replace(/\s+/g, ' ').slice(0, 220);
       return [`🆕 <b>Phiếu ${esc((GROUP_META[t.group_id] || {}).name || '')} mới</b> · ${esc(t.number)}`,
         `BC: ${esc((t.warehouse_name && (t.warehouse_name.label || t.warehouse_name.value)) || '')}${orderTxt}${reason ? ' · ' + esc(reason) : ''}`,
-        oi && (oi.to_address || oi.to_area) ? `📍 ${esc([oi.to_address, oi.to_area].filter(Boolean).join(' – '))}` : '',
+        sender ? `📤 Người gửi: ${esc(sender.name || '')}${sender.phone ? ' · 📞 ' + esc(sender.phone) : ''}${sender.shop && sender.shop !== sender.name ? ' · Shop ' + esc(sender.shop) : ''}` : '',
+        sender && sender.address ? `📍 Lấy tại: ${esc(sender.address)}` : '',
+        !sender && isPickTicket(t) ? '📤 Người gửi: (chưa lấy được thông tin – mở phiếu để xem)' : '',
+        !isPickTicket(t) && oi && (oi.to_address || oi.to_area) ? `📍 ${esc([oi.to_address, oi.to_area].filter(Boolean).join(' – '))}` : '', // phiếu Hối lấy: không gửi địa chỉ người nhận
         txt ? `💬 ${esc(txt)}${String(t.reason || '').length > 220 ? '…' : ''}` : '',
         `🔗 <a href="${ticketUrl(t.id)}">Link phiếu</a>`].filter(Boolean).join('\n');
     }
@@ -1511,7 +1517,12 @@
         // Địa chỉ đơn lấy từ tracking nếu được; lỗi tracking KHÔNG chặn việc gửi tin
         const code = (ticketOrders(t)[0] || {}).order_code; let oi = null;
         if (code) { try { const tr = await fetchTracking(code); oi = tr && tr.orderInfo; } catch (_) { /* bỏ qua */ } }
-        await gtSend(gtTicketMsg(t, oi)); gtMark(key, { state: 'sent' });
+        // Hối lấy: lấy tên / SĐT / địa chỉ NGƯỜI GỬI qua tab Lastmile (không có thì vẫn gửi tin)
+        let sender = null;
+        if (code && isPickTicket(t)) {
+          try { const hub = hubOfTicket(t); const r = await rpcReceiver(code, hub ? [hub] : []); sender = r && r.ok && r.data ? r.data.sender : null; } catch (_) { /* bỏ qua */ }
+        }
+        await gtSend(gtTicketMsg(t, oi, sender)); gtMark(key, { state: 'sent' });
       }
       catch (e) { gtMark(key, { state: 'error', msg: e.message }); }
     }
@@ -2511,7 +2522,7 @@
           const strip = (h) => h.replace(/<[^>]+>/g, '');
           $('ghnd-gtpre').style.display = 'block';
           $('ghnd-gtpre').textContent = '— Tin gán chuyến —\n' + strip(gtAssignMsg(lastJ || { number: '691004849562' }, r)) +
-            '\n\n— Tin phiếu mới —\n' + strip(gtTicketMsg({ id: 0, number: '691004849562', group_id: 3, order_code: 'GYEW4DNF', warehouse_name: { label: '22283000 - (VPH) Thổ Tang' }, ly_do_hoi_giao_lay_tra: 'Hối lấy', reason: 'Khách hối lấy hàng ca sáng chưa có shipper đến lấy' }, { to_address: '…', to_area: '…' }));
+            '\n\n— Tin phiếu mới —\n' + strip(gtTicketMsg({ id: 0, number: '691004849562', group_id: 3, order_code: 'GYEW4DNF', warehouse_name: { label: '10010000 - Bưu cục A' }, ly_do_hoi_giao_lay_tra: 'Hối lấy', reason: 'Khách hối lấy hàng ca sáng chưa có shipper đến lấy' }, { to_address: '…', to_area: '…' }, { name: 'Shop Mẫu', phone: '09xxxxxxxx', address: 'Số 1 Đường A, Phường B, Tỉnh C', shop: 'Shop Mẫu' }));
         };
         $('ghnd-gttest').onclick = async () => {
           gtSave(); const me = store.get(K.GTME, {});
