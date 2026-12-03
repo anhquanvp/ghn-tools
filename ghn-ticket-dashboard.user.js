@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN Ticket Dashboard + Tự gán chuyến (TNT)
 // @namespace    ghn-tnt-ops
-// @version      2.16.0
+// @version      2.17.0
 // @description  Dashboard phiếu GHN (lọc chéo, SLA, chi tiết, phản hồi phiếu) + tự gán chuyến Lastmile khi có phiếu CSKH mới, tự phản hồi phiếu.
 // @author       Phan Văn Quân
 // @match        https://noibo.ghn.vn/*
@@ -186,6 +186,27 @@
     const who = `${h.id}${name ? ' – ' + name : ''}`;
     if (h.fail) return `NV cũ ${verb}: ${who} · ${h.fail.statusName || h.fail.action}${h.fail.reason ? ' – lý do: ' + h.fail.reason : ''}${dt(h.fail.at)}`;
     return `NV cũ ${verb}: ${who} · ${h.statusName || h.action}${dt(h.at)}`;
+  }
+  /**
+   * Cảnh báo "đã đi chuyến hôm nay và thất bại": lấy log THẤT BẠI MỚI NHẤT của đơn,
+   * chỉ trả về khi ngày của log đó trùng ngày hôm nay (giờ máy). Không có -> null.
+   */
+  function failToday(logs, now = new Date()) {
+    let best = null;
+    (logs || []).forEach((l) => {
+      if (!/FAIL/.test(String(l.action_code || ''))) return;
+      const ts = Date.parse(l.action_at || l.created_at || ''); if (!ts) return;
+      if (!best || ts > best.ts) best = { ts, l };
+    });
+    if (!best || new Date(best.ts).toDateString() !== now.toDateString()) return null;
+    const l = best.l; const emp = String(parseJ(l.executor).employee_id || '');
+    return { at: l.action_at, reason: String(l.reason || ''), statusName: String(l.status_name || ''), action: String(l.action_code || ''), empId: emp && emp !== '8888' ? emp : '' };
+  }
+  /** Chuỗi ngắn cho cảnh báo thất bại hôm nay */
+  function failTodayText(f) {
+    if (!f) return '';
+    const d = new Date(f.at); const hm = isNaN(d) ? '' : ` lúc ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return `Đã đi chuyến hôm nay và thất bại${hm}: ${f.reason || f.statusName || f.action}${f.reason && f.statusName ? ` (${f.statusName})` : ''}${f.empId ? ` · NV ${f.empId}` : ''}`;
   }
   function lastDriver(logs, type) {
     let any = null, same = null;
@@ -609,6 +630,8 @@
         return Object.assign(dd || { err: 'lịch sử chưa có NV giao/lấy' }, { orderInfo: tr.orderInfo, logs: tr.logs });
       })();
       const hist = hubDrivers(emp && emp.logs, hub);
+      const ft = failToday(emp && emp.logs); // ⚠️ đã đi chuyến hôm nay và thất bại
+      const out0 = out; const outF = (st, m, ex) => out0(st, m, Object.assign({ failToday: ft }, ex || {}));
       if (d && d.driverId && String(d.hubId || hub) === hub && !hist.some((x) => x.id === String(d.driverId))) hist.push({ id: String(d.driverId), action: 'chuyến gần nhất', at: d.finishedAt });
       const histNote = hist.length ? `NV cũ tại kho: ${hist.slice(0, 5).map((x) => x.id).join(', ')}` : `chưa có NV cũ tại kho${emp && emp.err ? ' (' + emp.err + ')' : ''}`;
 
@@ -619,16 +642,22 @@
       const brief = (t) => ({ tripCode: t.tripCode, status: t.status, driverId: String(t.driverId || ''), driverName: t.driverName || '', deliverCount: t.deliverCount, pickCount: t.pickCount, returnCount: t.returnCount, startTime: t.startTime || t.createdTime || '' });
       if (!all.length) {
         const first = job.firstWaitAt || Date.now();
-        if (Date.now() - first > WAIT_EXPIRE_MS) return out('failed', `Kho ${hub} không có chuyến khả dụng sau 12 giờ`);
-        return out('waiting', `Kho ${hub} chưa có chuyến nào – thử lại sau 10 phút · ${histNote}`, { nextAt: Date.now() + WAIT_RETRY_MS, firstWaitAt: first, hub });
+        if (Date.now() - first > WAIT_EXPIRE_MS) return outF('failed', `Kho ${hub} không có chuyến khả dụng sau 12 giờ`);
+        return outF('waiting', `Kho ${hub} chưa có chuyến nào – thử lại sau 10 phút · ${histNote}`, { nextAt: Date.now() + WAIT_RETRY_MS, firstWaitAt: first, hub });
       }
 
       // Xác định chuyến đích
       let target = null; let why = ''; let oldEmp = null;
       if (job.pickTrip) {
         target = all.find((t) => t.tripCode === job.pickTrip);
-        if (!target) return out('choose', `Chuyến đã chọn ${job.pickTrip} không còn khả dụng – chọn lại · ${histNote}`, { hub, type, trips: all.map(brief), hist });
+        if (!target) return outF('choose', `Chuyến đã chọn ${job.pickTrip} không còn khả dụng – chọn lại · ${histNote}`, { hub, type, trips: all.map(brief), hist });
         why = 'chuyến do anh chọn';
+      } else if (type === 'PICK' || type === 'RETURN' || /Hối\s*(lấy|trả)/i.test(String(job.reasonKey || ''))) {
+        // Phiếu hối LẤY / TRẢ: gán luôn vào chuyến ĐẦU TIÊN trong danh sách chuyến của BC
+        // (cùng thứ tự ô "Chuyến của BC": đang chạy trước, chờ xuất kho sau; mới tạo trước)
+        target = all[0];
+        why = `hối ${type === 'RETURN' || /trả/i.test(String(job.reasonKey || '')) ? 'trả' : 'lấy'} → chuyến đầu tiên của BC`;
+        oldEmp = hist[0] || null;
       } else {
         for (const h of hist) { // NV cũ mới nhất đang có chuyến CHẠY -> ưu tiên; không có thì chuyến chờ xuất kho của NV đó
           target = onTrip.find((t) => String(t.driverId) === h.id) || newTrips.find((t) => String(t.driverId) === h.id);
@@ -645,7 +674,7 @@
           } else ptttNote = ` · chưa lưu NV PTTT cho kho ${hub}`;
         }
         if (!target) {
-          return out('choose', `${hist.length ? 'Không NV cũ nào của kho đang có chuyến' : 'Đơn chưa có log NV cũ tại kho'} – cần chọn 1 trong ${all.length} chuyến của BC · ${histNote}${ptttNote}`,
+          return outF('choose', `${hist.length ? 'Không NV cũ nào của kho đang có chuyến' : 'Đơn chưa có log NV cũ tại kho'} – cần chọn 1 trong ${all.length} chuyến của BC · ${histNote}${ptttNote}`,
             { hub, type, trips: all.map(brief), hist, pttt: ptttFor(hub), nextAt: Date.now() + WAIT_RETRY_MS });
         }
       }
@@ -654,12 +683,12 @@
       let scanMsg = '';
       if (needScan && !dry) {
         try { await lm(P.SCAN_ITEM, { tripCode: d.tripCode, orderCode: code }, hub); } catch (e) { if (e.fatal) throw e; }
-        if (!(await isScanned(code, d.tripCode, hub))) return out('failed', `Bắn kiểm ở chuyến cũ ${d.tripCode} chưa ghi nhận`);
+        if (!(await isScanned(code, d.tripCode, hub))) return outF('failed', `Bắn kiểm ở chuyến cũ ${d.tripCode} chưa ghi nhận`);
         scanMsg = `đã bắn kiểm ở ${d.tripCode}; `;
       }
       const t = target;
       if (dry) {
-        return out('simulated', `[MÔ PHỎNG] ${needScan ? `Sẽ bắn kiểm ở ${d.tripCode}, ` : ''}sẽ gán vào chuyến ${TYPE_VI[type]} ${t.tripCode} – NV ${t.driverName || '?'} (${t.driverId || '?'}) – ${why} · ${histNote}`,
+        return outF('simulated', `[MÔ PHỎNG] ${needScan ? `Sẽ bắn kiểm ở ${d.tripCode}, ` : ''}sẽ gán vào chuyến ${TYPE_VI[type]} ${t.tripCode} – NV ${t.driverName || '?'} (${t.driverId || '?'}) – ${why} · ${histNote}`,
           { tripCode: t.tripCode, driverName: t.driverName, driverId: t.driverId, type, hub, order: await orderSummary(code, hub, emp && emp.orderInfo) });
       }
       try {
@@ -671,13 +700,13 @@
           const it = await lm(P.GET_ITEMS, { orderCode: code, offset: 0, limit: 50, TripCode: t.tripCode }, hub);
           verified = JSON.stringify(it).toUpperCase().includes(`"${code}"`);
         } catch (_) { /* không xác nhận được -> tin kết quả add-item */ }
-        return out('assigned', `${scanMsg}Đã gán vào chuyến ${TYPE_VI[type]} ${t.tripCode} – NV ${t.driverName || '?'} (${t.driverId || '?'}) – ${why}` +
+        return outF('assigned', `${scanMsg}Đã gán vào chuyến ${TYPE_VI[type]} ${t.tripCode} – NV ${t.driverName || '?'} (${t.driverId || '?'}) – ${why}` +
           (verified ? '' : ' · chưa thấy trong DS chuyến, kiểm tra lại'),
           { tripCode: t.tripCode, driverName: t.driverName, driverId: t.driverId, type, hub, verified, why, oldEmp, assignedAt: Date.now(), order: await orderSummary(code, hub, emp && emp.orderInfo) });
       } catch (e) {
         if (e.fatal) throw e;
         // Gán lỗi ở chuyến đã xác định -> hỏi chọn chuyến khác (không tự nhảy sang chuyến bất kỳ)
-        return out('choose', `Gán vào ${t.tripCode} lỗi: ${e.message} – chọn chuyến khác · ${histNote}`, { hub, type, trips: all.filter((x) => x.tripCode !== t.tripCode).map(brief), hist });
+        return outF('choose', `Gán vào ${t.tripCode} lỗi: ${e.message} – chọn chuyến khác · ${histNote}`, { hub, type, trips: all.filter((x) => x.tripCode !== t.tripCode).map(brief), hist });
       }
     }
 
@@ -955,12 +984,18 @@
       }
       const deadline = start + PEN.SLA_H * 3600e3;
       const closeAt = r.close_at ? Date.parse(r.close_at) : null;
-      const end = r._closed && closeAt ? closeAt : now;
-      const lateMs = Math.max(0, end - deadline);
-      const hours = lateMs ? Math.ceil(lateMs / 3600e3) : 0; // lẻ phút -> 1 giờ
+      const closed = !!(r._closed && closeAt);
+      const month = ymd(new Date(start)).slice(0, 7);
+      // Phiếu CHƯA ĐÓNG: chưa tính phạt; chỉ ghi nhận đang quá hạn bao nhiêu giờ để cảnh báo xử lý
+      if (!closed) {
+        const lateNow = Math.max(0, now - deadline);
+        return { type: t, heavy, start, deadline, closeAt: null, open: true, hours: 0, raw: 0, fine: 0, pendHours: lateNow ? Math.ceil(lateNow / 3600e3) : 0, note, month };
+      }
+      // Phiếu ĐÃ ĐÓNG sau hạn SLA -> phạt theo số giờ trễ (lẻ phút -> 1 giờ), trần 200.000đ/phiếu
+      const lateMs = Math.max(0, closeAt - deadline);
+      const hours = lateMs ? Math.ceil(lateMs / 3600e3) : 0;
       const raw = hours * PEN.PER_H; const fine = Math.min(raw, PEN.CAP_TICKET);
-      return { type: t, heavy, start, deadline, closeAt: r._closed ? closeAt : null, open: !r._closed, hours, raw, fine, note,
-        month: ymd(new Date(start)).slice(0, 7) };
+      return { type: t, heavy, start, deadline, closeAt, open: false, hours, raw, fine, pendHours: 0, note, month };
     }
     /** Khoá dữ liệu màn phạt: đổi khoảng ngày / BC thì tải lại */
     const penKey = () => `${S.server.from}|${S.server.to}|${S.server.wh || ''}`;
@@ -1295,6 +1330,7 @@
       const recvRows = kv('Người nhận', rc ? esc(rd.name || '—') : '<span class="muted">đang lấy…</span>') + kv('SĐT', phone);
       const actTag = act ? ` <span class="muted" style="font-size:12px">· luồng ${esc({ PICK: 'LẤY', DELIVER: 'GIAO', RETURN: 'TRẢ' }[act] || act)}</span>` : '';
       const drv = st.tr && !tr.err ? lastDriver(tr.logs || []) : null;
+      const ftd = st.tr && !tr.err ? failToday(tr.logs || []) : null; // ⚠️ thất bại hôm nay
       const logs = (tr.logs || []).slice(-6).reverse().map((l) => {
         const e = parseJ(l.executor); const loc = parseJ(l.location);
         return `<tr><td>${fmtDT(l.action_at)}</td><td>${esc(l.status_name || l.status || '')}</td><td>${esc(l.action_code || '')}</td><td>${esc(empLabel(e.employee_id || ''))}</td><td>${esc(loc.warehouse_id || '')}</td></tr>`;
@@ -1303,6 +1339,7 @@
       box.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>📦 Thông tin đơn ${esc(code)}</b>${actTag} <button class="ghnd-cp" data-cp="${esc(code)}">📋</button>
           <button class="ghnd-podbtn" title="Xem ảnh POD giao / lấy / trả">📷 POD</button><button class="ghnd-print" data-size="a5" title="In phiếu A5">🖨 In A5</button><button class="ghnd-print" data-size="80" title="In phiếu nhiệt 80x80">🖨 In 80x80</button>
           ${notes.length ? `<span class="muted" style="font-size:12px">${notes.join(' · ')}</span>` : ''}${failed ? '<button id="ghnd-oretry">↻ Thử lại</button>' : ''}</div>
+        ${ftd ? `<div class="ghnd-warn" style="margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(220,38,38,.1);color:var(--red);font-weight:600">⚠️ ${esc(failTodayText(Object.assign({}, ftd, { empId: ftd.empId ? empLabel(ftd.empId) : '' })))}</div>` : ''}
         <div class="kv" style="margin-top:6px">${senderFirst ? senderRows + recvRows : recvRows + senderRows}
           ${st.tr ? kv('Địa chỉ', esc([oi.to_address, oi.to_area].filter(Boolean).join(' – ')) || '—') : kv('Địa chỉ', '<span class="muted">đang tải…</span>')}
           ${kv('Trạng thái đơn', esc([oi.status_name, oi.status_ops_name].filter(Boolean).join(' · ')))}
@@ -1403,7 +1440,9 @@
         o.weight && o.weight.charge ? `⚖️ KL tính: ${esc(num(o.weight.charge))} g (${o.weight.conv > o.weight.real ? 'quy đổi' : 'cân thực'})` : '',
         `🛵 Gán cho: <b>${esc(r.driverName || '')}</b> (${esc(r.driverId || '')})`,
         `⏰ Lúc: ${esc(when)}`,
+        r.failToday ? `⚠️ <b>${esc(failTodayText(r.failToday))}</b>` : '',
         r.oldEmp ? `👷 ${esc(oldEmpText(r.oldEmp, r.type, empName(r.oldEmp.id)))}` : r.why ? `🧭 Căn cứ: ${esc(r.why)}` : '',
+        r.oldEmp && r.why && /chuyến đầu tiên/.test(r.why) ? `🧭 Căn cứ: ${esc(r.why)}` : '',
         (r.type === 'PICK' || r.type === 'RETURN') && o.sender ? `📤 Người gửi: ${esc(o.sender.name)}${o.sender.phone ? ' · 📞 ' + esc(o.sender.phone) : ''}${o.sender.shop && o.sender.shop !== o.sender.name ? ' · Shop ' + esc(o.sender.shop) : ''}` : '',
         r.type === 'PICK' && o.sender && o.sender.address ? `📍 Lấy tại: ${esc(o.sender.address)}` : '',
         r.type === 'RETURN' && o.ret && (o.ret.name !== (o.sender || {}).name || o.ret.phone !== (o.sender || {}).phone) ? `↩️ Trả cho: ${esc(o.ret.name)}${o.ret.phone ? ' · 📞 ' + esc(o.ret.phone) : ''}` : '',
@@ -1949,42 +1988,54 @@
     }
     function penaltyView(sec) {
       const all = penaltyRows().filter(({ p }) => !p.na); // bỏ phiếu không áp dụng (VD: Hối trả tại kho nặng)
-      const fined = all.filter(({ p }) => p.fine > 0);
+      const fined = all.filter(({ p }) => p.fine > 0); // chỉ phiếu đã đóng sau hạn SLA
+      const closedAll = all.filter(({ p }) => !p.open);
+      const pending = all.filter(({ p }) => p.open && p.pendHours > 0).sort((a, b) => b.p.pendHours - a.p.pendHours); // quá hạn, chưa đóng -> chưa phạt
       const money = (v) => `${num(Math.round(v))} đ`;
       const dt = (ts) => (ts ? fmtDT(new Date(ts).toISOString()) : '—');
       // Theo BC + tháng: tổng phạt/NV, áp trần 3.000.000đ/NV/tháng
       const byBc = new Map();
       fined.forEach(({ r, p }) => {
         const o = byBc.get(r._wh) || { wh: r._wh, n: 0, open: 0, hours: 0, sum: 0, months: new Map() };
-        o.n++; if (p.open) o.open++; o.hours += p.hours; o.sum += p.fine; o.months.set(p.month, (o.months.get(p.month) || 0) + p.fine);
+        o.n++; o.hours += p.hours; o.sum += p.fine; o.months.set(p.month, (o.months.get(p.month) || 0) + p.fine);
         byBc.set(r._wh, o);
       });
+      pending.forEach(({ r }) => { // đếm phiếu quá hạn chưa đóng theo BC (không cộng tiền)
+        const o = byBc.get(r._wh) || { wh: r._wh, n: 0, open: 0, hours: 0, sum: 0, months: new Map() };
+        o.open++; byBc.set(r._wh, o);
+      });
       const bcRows = [...byBc.values()].map((o) => Object.assign(o, { capped: [...o.months.values()].reduce((a, v) => a + Math.min(v, PEN.CAP_MONTH), 0) }))
-        .sort((a, b) => b.capped - a.capped);
+        .sort((a, b) => b.capped - a.capped || b.open - a.open);
       const totalCapped = bcRows.reduce((a, o) => a + o.capped, 0);
-      const openN = fined.filter(({ p }) => p.open).length;
       const k = (lbl, v, sub, cls) => `<div class="kpi"><div class="s">${lbl}</div><div class="v ${cls || ''}">${v}</div><div class="s">${sub}</div></div>`;
       const list = fined.slice().sort((a, b) => b.p.fine - a.p.fine || b.p.hours - a.p.hours);
       return sec('💸 Phiếu bị phạt – tổng quan', `${S.server.from} → ${S.server.to} · ${num(all.length)} phiếu Hối giao/lấy/trả/luân chuyển · <span id="ghnd-penload">${penSrcNote()}</span>`,
           `<div class="kpis">
-            ${k('Phiếu bị phạt', num(fined.length), `${num(fined.length - openN)} đã đóng · ${num(openN)} đang trễ (tạm tính)`, 'sla-overdue')}
+            ${k('Phiếu bị phạt', num(fined.length), 'quá hạn SLA rồi mới đóng phiếu', 'sla-overdue')}
+            ${k('Quá hạn – chưa đóng', num(pending.length), 'chưa tính phạt · đóng sau sẽ bị phạt', pending.length ? 'sla-soon' : '')}
             ${k('Tổng giờ trễ', num(fined.reduce((a, { p }) => a + p.hours, 0)), 'lẻ phút làm tròn lên 1 giờ')}
             ${k('Tiền phạt / 1 NV', money(totalCapped), 'đã áp trần 200.000đ/phiếu và 3.000.000đ/tháng', 'sla-overdue')}
             ${k('Phiếu chạm trần 200.000đ', num(fined.filter(({ p }) => p.raw > PEN.CAP_TICKET).length), 'trễ từ 11 giờ trở lên')}
-            ${k('Đúng hạn', num(all.length - fined.length), `${all.length ? Math.round((all.length - fined.length) / all.length * 100) : 0}% phiếu GLT`)}
+            ${k('Đóng đúng hạn', num(closedAll.length - fined.length), `${closedAll.length ? Math.round((closedAll.length - fined.length) / closedAll.length * 100) : 0}% phiếu đã đóng`)}
           </div>`) +
         sec('Theo bưu cục', 'tiền phạt cho MỖI nhân viên áp dụng (NVXL, QLKV…) – bấm hàng để lọc BC',
-          bcRows.length ? `<div style="overflow:auto"><table class="mx"><thead><tr><th>Bưu cục</th><th>Phiếu bị phạt</th><th>Đang trễ</th><th>Giờ trễ</th><th>Phạt/NV (trần phiếu)</th><th>Phạt/NV sau trần tháng</th></tr></thead><tbody>${
-            bcRows.map((o) => `<tr data-penwh="${esc(o.wh)}"><td>${esc(o.wh)}</td><td>${num(o.n)}</td><td class="${o.open ? 'sla-overdue' : ''}">${num(o.open)}</td><td>${num(o.hours)}</td><td>${money(o.sum)}</td><td><b class="sla-overdue">${money(o.capped)}</b></td></tr>`).join('')
+          bcRows.length ? `<div style="overflow:auto"><table class="mx"><thead><tr><th>Bưu cục</th><th>Phiếu bị phạt</th><th>Quá hạn chưa đóng</th><th>Giờ trễ</th><th>Phạt/NV (trần phiếu)</th><th>Phạt/NV sau trần tháng</th></tr></thead><tbody>${
+            bcRows.map((o) => `<tr data-penwh="${esc(o.wh)}"><td>${esc(o.wh)}</td><td>${num(o.n)}</td><td class="${o.open ? 'sla-soon' : ''}">${num(o.open)}</td><td>${num(o.hours)}</td><td>${money(o.sum)}</td><td><b class="sla-overdue">${money(o.capped)}</b></td></tr>`).join('')
           }</tbody></table></div>` : '<div class="muted">Không có phiếu bị phạt 🎉</div>') +
         `<section class="sec"><div class="sh"><h2>Danh sách phiếu bị phạt (${num(list.length)})</h2><span style="display:flex;gap:8px"><input id="ghnd-q" placeholder="Tìm mã phiếu / mã đơn / BC…" value="${esc(S.q)}" style="width:240px"><button id="ghnd-pencsv" class="ghost">⬇ CSV phiếu phạt</button></span></div><div class="sb">
           <div style="max-height:620px;overflow:auto"><table><thead><tr><th>Phiếu</th><th>Mã đơn</th><th>Loại</th><th>Bưu cục</th><th>Tạo lúc</th><th>Bắt đầu SLA</th><th>Hạn SLA</th><th>Đóng lúc</th><th>Giờ trễ</th><th>Phạt/NV</th></tr></thead><tbody>${
           list.slice(0, 500).map(({ r, p }) => `<tr data-id="${r.id}"><td class="num">${esc(r.number)}</td><td>${esc(r._orderCode || '')}</td><td>${PEN_TYPE_VI[p.type]}${p.heavy ? ' <span class="muted">· kho nặng</span>' : ''}</td><td>${esc(r._wh)}</td>
-            <td>${dt(Date.parse(r.created_at))}</td><td>${dt(p.start)}</td><td>${dt(p.deadline)}</td><td>${p.open ? '<span class="sla-soon">đang mở – tạm tính</span>' : dt(p.closeAt)}</td>
+            <td>${dt(Date.parse(r.created_at))}</td><td>${dt(p.start)}</td><td>${dt(p.deadline)}</td><td>${dt(p.closeAt)}</td>
             <td><b>${num(p.hours)}</b></td><td><b class="sla-overdue">${money(p.fine)}</b>${p.raw > PEN.CAP_TICKET ? `<div class="muted" style="font-size:11px">${money(p.raw)} → trần</div>` : ''}${p.note ? `<div class="muted" style="font-size:11px">${esc(p.note)}</div>` : ''}</td></tr>`).join('')
           }</tbody></table></div>
           ${list.length > 500 ? `<div class="muted">Hiển thị 500/${num(list.length)} phiếu – tải CSV để xem đủ</div>` : ''}</div></section>` +
+        (pending.length ? sec(`⏳ Quá hạn SLA – chưa đóng (${num(pending.length)})`, 'chưa tính phạt – cần xử lý & đóng sớm; đóng phiếu lúc nào thì tính phạt theo giờ trễ đến lúc đó',
+          `<div style="max-height:360px;overflow:auto"><table><thead><tr><th>Phiếu</th><th>Mã đơn</th><th>Loại</th><th>Bưu cục</th><th>Bắt đầu SLA</th><th>Hạn SLA</th><th>Đã quá hạn</th><th>Phạt nếu đóng bây giờ</th></tr></thead><tbody>${
+            pending.slice(0, 300).map(({ r, p }) => `<tr data-id="${r.id}"><td class="num">${esc(r.number)}</td><td>${esc(r._orderCode || '')}</td><td>${PEN_TYPE_VI[p.type]}${p.heavy ? ' <span class="muted">· kho nặng</span>' : ''}</td><td>${esc(r._wh)}</td>
+              <td>${dt(p.start)}</td><td>${dt(p.deadline)}</td><td><b class="sla-soon">${num(p.pendHours)} giờ</b></td><td class="muted">${money(Math.min(p.pendHours * PEN.PER_H, PEN.CAP_TICKET))}</td></tr>`).join('')
+          }</tbody></table></div>`) : '') +
         sec('Quy định áp dụng', 'Chính sách phạt phiếu Hối giao/lấy/trả/luân chuyển', `<div class="muted" style="line-height:1.7">
+          • Chỉ tính phạt khi phiếu <b>quá hạn SLA rồi mới đóng</b>; phiếu chưa đóng hiện ở mục "Quá hạn – chưa đóng" (chưa phạt).<br>
           • SLA 02 giờ · 20.000đ cho mỗi giờ trễ, tính cho từng NV thuộc đối tượng áp dụng tại BC/Kho; lẻ phút làm tròn thành 01 giờ.<br>
           • Cut-off BC / Kho KH lớn: Hối lấy 16:00 · Hối giao (gồm GTBTT, GT1P) 13:00 · Hối trả 13:00. Kho Giao Hàng Nặng: Hối lấy 09:00 · Hối giao 09:00 · Hối trả không áp dụng.<br>
           • Bắt đầu tính SLA: tạo trước 07:00 → từ 07:00; từ 07:00 đến trước cut-off → từ lúc tạo; từ cut-off → 07:00 ngày kế tiếp. Luân chuyển: từ lúc kho tiếp nhận.<br>
@@ -1998,7 +2049,7 @@
         const t = (ts) => (ts ? new Date(ts).toLocaleString('vi-VN') : '');
         const lines = [['Phiếu', 'Mã đơn', 'Loại', 'Kho nặng', 'Bưu cục', 'Tạo lúc', 'Bắt đầu SLA', 'Hạn SLA', 'Đóng lúc', 'Trạng thái', 'Giờ trễ', 'Phạt chưa trần', 'Phạt/NV', 'Ghi chú']]
           .concat(rows.map(({ r, p }) => [r.number, r._orderCode || '', PEN_TYPE_VI[p.type], p.heavy ? 'x' : '', r._wh, t(Date.parse(r.created_at)), t(p.start), t(p.deadline),
-            t(p.closeAt), p.open ? 'Đang mở (tạm tính)' : 'Đã đóng', p.hours, p.raw, p.fine, p.note]));
+            t(p.closeAt), 'Đã đóng sau hạn', p.hours, p.raw, p.fine, p.note]));
         const csv = '﻿' + lines.map((l) => l.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
         const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
         a.download = `phieu-bi-phat_${S.server.from}_${S.server.to}.csv`; a.click();
@@ -2048,9 +2099,9 @@
       // Icon riêng cho từng loại phiếu, nền nhạt cùng màu loại
       const GICON = { 1: '👤', 3: '🎧', 4: '⚖️', 5: '⚠️', 6: '📝' };
       const ic = (emo, color) => `<span class="gic" style="--gc:${color}">${emo}</span>`;
-      const pen = penaltyRows().filter(({ p }) => p.fine > 0); const penOpen = pen.filter(({ p }) => p.open).length;
+      const pen = penaltyRows().filter(({ p }) => p.fine > 0); const penOpen = penaltyRows().filter(({ p }) => p.open && p.pendHours > 0).length; // quá hạn chưa đóng
       const penTab = `<div class="sh" style="margin-top:8px"><b>Kiểm tra</b></div>
-        <div class="tab${S.view === 'penalty' ? ' on' : ''}" data-view="penalty" data-tip="Phiếu Hối giao/lấy/trả/luân chuyển bị phạt theo chính sách (20.000đ/giờ trễ)">${ic('💸', '#dc2626')}<div class="nm"><span class="lbl">Phiếu bị phạt</span><span class="ov sla-overdue">${penOpen ? '⏳ ' + penOpen + ' đang trễ' : ''}</span></div><b>${num(pen.length)}</b></div>`;
+        <div class="tab${S.view === 'penalty' ? ' on' : ''}" data-view="penalty" data-tip="Phiếu Hối giao/lấy/trả/luân chuyển bị phạt theo chính sách (20.000đ/giờ trễ)">${ic('💸', '#dc2626')}<div class="nm"><span class="lbl">Phiếu bị phạt</span><span class="ov sla-overdue">${penOpen ? '⏳ ' + penOpen + ' quá hạn chưa đóng' : ''}</span></div><b>${num(pen.length)}</b></div>`;
       return `<div class="sh"><b>Loại phiếu</b><button data-sidetoggle="1" title="${closed ? 'Mở rộng' : 'Thu gọn'} thanh loại phiếu">${closed ? '»' : '«'}</button></div>` +
         `<div class="tab${any || S.view === 'penalty' ? '' : ' on'}" data-groupclear="1" data-tip="Xem tất cả loại phiếu">${ic('📋', '#6b7280')}<div class="nm"><span class="lbl">Tất cả</span></div><b>${num(S.rows.length)}</b></div>` +
         Object.entries(GROUP_META).map(([g, m]) => { const on = S.cross.group.has(g);
@@ -2121,7 +2172,9 @@
       const s = aaStatus(String(ticketId)); if (!s) return '';
       const m = AA_META[s.res.status] || AA_META.queued;
       const rp = s.reply ? (s.reply.state === 'sent' ? ' · 💬' : s.reply.state === 'error' ? ' · 💬❌' : ' · 💬…') : '';
-      return `<span class="ghnd-badge ${m.cls}" data-tip="${esc(s.res.msg || '')}">${m.icon} ${m.label}${rp}</span>`;
+      const ft = s.res.failToday; // đã đi chuyến hôm nay & thất bại (chỉ khi log thất bại mới nhất là hôm nay)
+      const warn = ft && new Date(ft.at).toDateString() === new Date().toDateString() ? ` <span class="ghnd-badge aa-err" data-tip="${esc(failTodayText(ft))}">⚠️ TB hôm nay</span>` : '';
+      return `<span class="ghnd-badge ${m.cls}" data-tip="${esc(s.res.msg || '')}">${m.icon} ${m.label}${rp}</span>${warn}`;
     };
     const COLS = [['number', 'Mã phiếu'], ['_groupName', 'Loại phiếu'], ['_type', 'Loại YC / Phạt'], ['_orderCode', 'Mã đơn'], ['_reason', 'Lý do / Yêu cầu'],
       ['_wh', 'BC xử lý'], ['_stateName', 'Trạng thái'], ['priority_id', 'Ưu tiên'], ['_deadlineTs', 'Hạn xử lý'], ['penalty_amount', 'Tiền phạt'],
