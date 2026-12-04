@@ -84,3 +84,21 @@ Script **tự cập nhật** khi có bản mới.
 - Dùng đúng phiên đăng nhập của trang (gọi lại hàm có sẵn của KTC / thao tác trên giao diện Camera), **không đọc hay gửi token** ra ngoài.
 - Dữ liệu kiện được lưu trên máy: lần quét sau chỉ gọi lại API **kiểm tra đơn chưa rã** cho kiện có thay đổi.
 - Đánh dấu camera hết hạn sau **30 ngày** (theo Trung tâm Camera).
+
+---
+
+# Backlog luân chuyển & quá hạn — nhanh.ghn.vn
+
+Userscript thêm mục **Báo cáo › Backlog luân chuyển & quá hạn** trên `nhanh.ghn.vn`: mỗi đơn là 1 thẻ (lưới 4×4 / 5×5) có nút **Copy** gửi NV.
+
+| Nhóm | Ngưỡng | NV hiển thị | Phạt |
+|---|---|---|---|
+| LC giao / LC trả | 36 / 48 / 72 / 96h | NV lấy thành công / NV giao cuối | 500đ (mốc H48) |
+| Giao ≥96h / Ưu tiên giao | từ 96h | NV giao trước đó | 3.000đ |
+| Trả ≥96h | từ 96h | NV lấy thành công · không có → NVXL nhận điểm | 1.000đ |
+
+### 👉 [CÀI ĐẶT BACKLOG LUÂN CHUYỂN & QUÁ HẠN](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js)
+
+- COD: đơn giao lấy trên nhanh.ghn.vn; đơn trả và đơn LC giao lấy tại kho lấy COD trên **Tra cứu nội bộ** (bấm nút 🔑 *Cấp quyền Tra cứu nội bộ* trong bảng, khi cài Tampermonkey hỏi quyền `fe-online-gateway.ghn.vn` → cho phép).
+- Mỗi mã chỉ tra 1 lần rồi lưu lịch sử (IndexedDB); icon 🗑 trong bảng để xem dung lượng / dọn lịch sử (tự xoá sau 15/20/30 ngày).
+- Mở SĐT người nhận dùng API chính thức của hệ thống → có ghi log "Xem thông tin người nhận".
