@@ -49,3 +49,38 @@ Dashboard phiếu `noibo.ghn.vn/ghn-ticket`: KPI & biểu đồ, chi tiết/ph�
 - Cần Tampermonkey như mục trên; script **tự cập nhật** từ link này.
 - Mở `noibo.ghn.vn/ghn-ticket` → nút **📊** góc phải dưới. Để tự gán chuyến: mở thêm 1 tab `nhanh.ghn.vn` (Lastmile).
 - Nếu trước đây cài bằng file tay: xoá bản cũ trong Tampermonkey rồi cài lại từ link trên để nhận cập nhật tự động.
+
+---
+
+# 📦 Nhả mã & Thất lạc kiện — KTC (nhanh.ghn.vn)
+
+Userscript quét kiện trên **KTC & Vận tải**, tìm:
+
+| Loại | Điều kiện |
+|---|---|
+| 🟠 **Nhả mã** | Kiện **Kết thúc** nhưng còn đơn **chưa rã** |
+| 🔴 **Thất lạc kiện** | Kiện đã **xuất ≥ N ngày** (mặc định 3) nhưng chưa nhận / chưa rã |
+
+Mỗi kiện là 1 thẻ: thời gian **đóng / xuất kiện**, **mã chuyến, mã chuyến đối tác, tài xế, SĐT, biển số**, danh sách đơn chưa rã, nút **▶ Camera** (thời điểm − 30s) và **📝 Báo phiếu**:
+tự tạo **đánh dấu camera** (cam đóng kiện + cam xuất kiện) → mở phiếu *Kiện hàng bị thiếu đơn* trên `noibo.ghn.vn` và **điền sẵn** (không tự bấm Tạo phiếu).
+
+## 🚀 Cài đặt
+
+1. Cài **Tampermonkey** (như trên), bật **Developer mode** nếu Chrome yêu cầu.
+2. Bấm link → **Cài đặt / Install** → cho phép chạy trên `noibo.ghn.vn` khi được hỏi:
+
+### 👉 [CÀI ĐẶT NHẢ MÃ & THẤT LẠC KIỆN](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js)
+
+Script **tự cập nhật** khi có bản mới.
+
+## 📖 Sử dụng
+
+1. Mở **KTC & Vận tải** → menu *Quản lý kiện hàng* → **Nhả mã & Thất lạc kiện** (trang Lastmile: menu *Báo cáo*).
+2. Chọn khoảng ngày (Hôm nay / 3N / 7N / 14N / 30N) → **⟳ Quét dữ liệu**.
+3. **⚙︎ Camera** (làm 1 lần mỗi kho): **⟳ Tải danh sách camera của kho** → tích chọn cam **Đóng kiện** và cam **Xuất kiện** (chọn được nhiều cam) → Lưu. Có thể nhập MSNV để tự **chia sẻ đánh dấu** cho người xử lý phiếu.
+4. Bấm **📝 Báo phiếu** trên thẻ → để yên tab camera chạy ~20–40s → tab tự chuyển sang phiếu đã điền → kiểm tra, đính kèm, tự bấm **Tạo phiếu**.
+
+## ⚠️ Lưu ý
+- Dùng đúng phiên đăng nhập của trang (gọi lại hàm có sẵn của KTC / thao tác trên giao diện Camera), **không đọc hay gửi token** ra ngoài.
+- Dữ liệu kiện được lưu trên máy: lần quét sau chỉ gọi lại API **kiểm tra đơn chưa rã** cho kiện có thay đổi.
+- Đánh dấu camera hết hạn sau **30 ngày** (theo Trung tâm Camera).
