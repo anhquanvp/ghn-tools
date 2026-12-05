@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN – Backlog luân chuyển & quá hạn (thẻ NV)
 // @namespace    ghn.tnt.quanpv
-// @version      2.1.2
+// @version      2.1.3
 // @description  Lấy đơn backlog luân chuyển giao/trả từ mốc 36h, tra NVPTTT lấy / giao cuối + thông tin người gửi/nhận + COD (Tra cứu nội bộ), hiển thị thẻ 4x4 / 5x5 có nút copy gửi NV.
 // @author       Phan Văn Quân – Vận hành vùng TNT
 // @updateURL    https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js
@@ -1282,11 +1282,23 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   #lcbl .card{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:10px 12px;border-radius:16px;position:relative}
   #lcbl .card::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:4px;border-radius:0 4px 4px 0;background:var(--c)}
   #lcbl .card.od{box-shadow:0 8px 32px rgba(255,59,48,.18),inset 0 0 0 1.5px rgba(255,59,48,.35),inset 0 1px 0 #fff}
-  #lcbl .ch{display:flex;align-items:center;gap:6px}
+  #lcbl .ch{display:flex;align-items:flex-start;gap:8px}
+  #lcbl .chl{flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  #lcbl .nvh{font-size:12.5px;color:#1d1d1f;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+     padding:1px 8px;border-radius:999px;background:rgba(255,255,255,.7);box-shadow:inset 0 0 0 1px rgba(0,0,0,.06)}
+  #lcbl .nvh i{font-style:normal;color:#6e6e73;font-size:11.5px;margin-left:2px}
+  #lcbl .nvh.none{color:#8e8e93;font-weight:500;background:transparent;box-shadow:none;padding:1px 0}
+  #lcbl .chr{flex:none;max-width:55%;display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+  #lcbl .cf{position:absolute;right:8px;bottom:8px;display:flex;gap:5px;z-index:3;opacity:.82;transition:opacity .2s,transform .2s}
+  #lcbl .card:hover .cf{opacity:1;transform:translateY(-1px)}
+  #lcbl .cf .btn{height:24px;font-size:11.5px;background:rgba(255,255,255,.92);backdrop-filter:blur(8px)}
+  #lcbl .cf .cp1{width:24px}
+  #lcbl .cb{padding-bottom:26px}
+  #lcbl .g5 .nvh{font-size:11px} #lcbl .g5 .nvh i{font-size:10.5px} #lcbl .g5 .tag{font-size:9.5px;padding:1px 6px}
   #lcbl .code{font-weight:700;font-size:14px;letter-spacing:.2px}
   #lcbl .tag{font-size:10.5px;font-weight:700;border-radius:999px;padding:2px 8px;color:#fff;background:var(--c)}
   #lcbl .tag.r{background:#ff3b30} #lcbl .tag.s{background:#8e8e93} #lcbl .tag.y{background:#ff9f0a}
-  #lcbl .cp{margin-left:auto;height:26px;padding:0 10px;font-size:12px}
+  #lcbl .cp{height:26px;padding:0 12px;font-size:12px}
   #lcbl .cb{flex:1;overflow:auto;margin-top:6px;font-size:12px;line-height:1.45}
   #lcbl .cb .r{display:flex;gap:6px;margin:1px 0} #lcbl .cb .k{color:#8e8e93;min-width:62px;flex:none}
   #lcbl .cb .v{word-break:break-word}
@@ -1561,9 +1573,14 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       : (o.overdue ? `<span class="tag r">${durLabel(o.duration)} · quá H${m.ms}</span>` : `<span class="tag y">${durLabel(o.duration)}</span>`)
       + (o.shift ? `<span class="tag s">${esc(SHIFT_LABEL[o.shift] || o.shift)}</span>` : '');
     return `<div class="glass card ${o.overdue ? 'od' : ''}" style="--c:${m.color};--i:${i}" data-oc="${esc(o.orderCode)}">
-      <div class="ch"><span class="code">${esc(o.orderCode)}</span><span class="tag">${m.short}</span>${ageTag}
-        <button class="btn cp" data-a="copy">Copy</button>
-        <button class="btn cp1" data-a="one" title="Lấy lại dữ liệu mới của riêng đơn này">⟳</button></div>
+      <div class="ch">
+        <div class="chl">
+          <span class="code">${esc(o.orderCode)}</span>
+          <span class="nvh ${o.nvId ? '' : 'none'}" title="${esc(o.nvRole)}${o.nvPhone ? ' · ' + esc(o.nvPhone) : ''}">${
+            o.nvId ? `<b>${esc(o.nvName || 'Mã NV')}</b> <i>${esc(o.nvId)}</i>` : esc(nvText(o))}</span>
+        </div>
+        <div class="chr"><span class="tag">${m.short}</span>${ageTag}</div>
+      </div>
       <div class="cb">
         <div class="r"><span class="k">${o.partyLabel}</span><span class="v"><b>${esc(o.partyName || '—')}</b> · ${esc(o.partyPhone || '—')}</span></div>
         <div class="r"><span class="k">${m.party === 'receiver' ? (o.retFlow ? 'Đ/c nhận' : 'Giao tới') : 'Địa chỉ'}</span><span class="v">${
@@ -1580,12 +1597,16 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
         </div>
         ${o.codErr ? `<div class="r"><span class="warn" style="font-size:11px">COD: ${esc(o.codErr)}</span></div>`
           : (o.codWaitT ? `<div class="r"><span class="mut" style="font-size:11px">${tcnbAuth() ? '⏳ COD đang chờ Tra cứu nội bộ…' : 'COD: cần cấp quyền Tra cứu nội bộ'}</span></div>` : '')}
-        <div class="nv">${o.nvRole}: <b>${esc(nvText(o))}</b>${o.nvId && o.nvName ? ` (${esc(o.nvId)})` : ''}${o.nvPhone ? ` · ${esc(o.nvPhone)}` : ''}
+        <div class="nv"><b>${esc(o.nvRole)}</b>${o.nvPhone ? ` · ${esc(o.nvPhone)}` : ''}
           ${o.nvTime ? `<br><span style="color:#8e8e93">${esc(actLabel(o.nvType))} lúc ${fmtTime(o.nvTime)}${o.nvHub && o.nvHub !== o.hub ? ` · kho ${esc(o.nvHub)}` : ''}</span>` : ''}
           ${o.nvWeak ? `<br><span class="warn">⚠ Chưa có Tra cứu nội bộ – đây là log lastmile đầu tiên, có thể không phải người nhận tại điểm</span>` : ''}
           ${o.nvMismatch ? `<br><span class="warn">⚠ Lượt cuối là ${esc(o.nvType)}, không phải ${m.expected} – kiểm tra lại</span>` : ''}
           ${o.topNv && o.topNv.id !== o.nvId ? `<br><span class="mut">📌 Thao tác nhiều nhất: <b>${esc(o.topNv.name)}</b> (${esc(o.topNv.id)}) · ${o.topNv.n}</span>` : ''}
         </div>
+      </div>
+      <div class="cf">
+        <button class="btn cp1" data-a="one" title="Lấy lại dữ liệu mới của riêng đơn này">⟳</button>
+        <button class="btn cp" data-a="copy">Copy</button>
       </div></div>`;
   }
 
