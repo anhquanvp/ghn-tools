@@ -2,7 +2,7 @@
 // @name         GHN KTC - Nhả mã & Thất lạc kiện (+ Camera)
 // @author       Phan Văn Quân - TNT
 // @namespace    ghn.tnt.phanvanquan
-// @version      4.6.0
+// @version      4.7.0
 // @description  [v4: tự tạo ĐÁNH DẤU camera đóng/xuất kiện & điền link đánh dấu vào phiếu] Quét kiện: (1) Kiện KẾT THÚC còn đơn chưa rã => NHẢ MÃ; (2) Kiện xuất ≥ N ngày chưa nhận/chưa rã => THẤT LẠC KIỆN. Giao diện kính mờ đồng bộ với "Backlog LC & quá hạn", gắn vào menu trái của nhanh.ghn.vn. Mỗi kiện 1 thẻ: thời gian đóng/xuất kiện + nút mở camera (thời điểm - 30s).
 // @match        https://nhanh.ghn.vn/*
 // @match        https://noibo.ghn.vn/ghn-ticket/*
@@ -17,7 +17,9 @@
   'use strict';
   // Chống chạy 2 lần trên cùng trang (VD: cài trùng script trong Tampermonkey)
   if (window.__tmnmLoaded) return;
-  window.__tmnmLoaded = '4.6.0';
+  // Phiên bản đang chạy: ưu tiên GM_info (Tampermonkey luôn cung cấp), dự phòng hằng số
+  const VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.7.0';
+  window.__tmnmLoaded = VERSION;
 
   /* =====================================================================
    * 1. CẤU HÌNH
@@ -993,6 +995,10 @@
   #tmnm .btn.sm{height:26px;padding:0 10px;font-size:12px}
   #tmnm .money.m2{grid-template-columns:1.5fr 1fr 1fr}
   #tmnm .money span{padding:3px 6px}
+  #tmnm .v-ver{font-size:11px;font-weight:600;color:#6e6e73;background:rgba(118,118,128,.12);border-radius:999px;padding:1px 8px;margin-left:4px;cursor:pointer;vertical-align:middle}
+  #tmnm .v-ver:hover{background:rgba(118,118,128,.22)}
+  #tmnm .btn.upd{background:linear-gradient(180deg,#34c759,#1f9d45);color:#fff;border-color:rgba(255,255,255,.4);animation:tmnmPulse 1.8s infinite}
+  @keyframes tmnmPulse{0%,100%{box-shadow:0 0 0 0 rgba(52,199,89,.45)}50%{box-shadow:0 0 0 7px rgba(52,199,89,0)}}
   #tmnm .btn.tk{background:linear-gradient(180deg,#ff8a3d,#f26522);color:#fff;border-color:rgba(255,255,255,.4)}
   #tmnm .x{margin-left:auto;width:32px;padding:0;justify-content:center;font-size:16px}
   #tmnm .seg{display:inline-flex;background:rgba(118,118,128,.12);border-radius:999px;padding:2px}
@@ -1079,7 +1085,7 @@
       <div class="bg"></div>
       <div class="wrap">
         <div class="glass bar">
-          <div class="ttl">Nhả mã & Thất lạc kiện<small>Kho <span class="hub"></span> · Kết thúc còn đơn chưa rã · Xuất ≥ N ngày chưa nhận/rã</small></div>
+          <div class="ttl">Nhả mã & Thất lạc kiện <span class="v-ver" title="Bấm để kiểm tra phiên bản mới">v${esc(VERSION)}</span><small>Kho <span class="hub"></span> · Kết thúc còn đơn chưa rã · Xuất ≥ N ngày chưa nhận/rã</small></div>
           <div class="seg s-range" title="Chọn nhanh khoảng ngày tạo kiện">
             <button data-d="1">Hôm nay</button><button data-d="3">3N</button><button data-d="7">7N</button><button data-d="14">14N</button><button data-d="30">30N</button>
           </div>
@@ -1104,6 +1110,7 @@
           <button class="btn b-csv">⬇ CSV</button>
           <button class="btn b-copy">⧉ Copy mã đơn</button>
           <button class="btn b-cfg" title="Cấu hình camera & playback">⚙︎ Camera</button>
+          <button class="btn upd b-upd" style="display:none" title="Mở trang cập nhật của Tampermonkey"></button>
           <button class="btn x b-x" title="Đóng (Esc)">✕</button>
         </div>
         <div class="glass pop p-cfg">
@@ -1157,6 +1164,8 @@
 
   function bindUI(root) {
     $('.b-x').onclick = closeUI;
+    $('.b-upd').onclick = doUpdate;
+    $('.v-ver').onclick = () => refreshUpdateUI(true);
     $('.b-run').onclick = runScan;
     $('.b-csv').onclick = exportCSV;
     $('.b-copy').onclick = copyAllOrders;
@@ -1267,6 +1276,7 @@
     document.getElementById('tmnm').classList.add('on');
     document.documentElement.style.overflow = 'hidden';
     render(false);
+    refreshUpdateUI(false); // kiểm tra bản mới (lưu 3 giờ)
   }
   function closeUI() {
     const r = document.getElementById('tmnm');
@@ -1274,6 +1284,50 @@
     holdForeignBadges(false);
     document.documentElement.style.overflow = '';
     if (location.hash === CFG.OPEN_HASH) history.replaceState(null, '', location.pathname + location.search);
+  }
+
+  /* ---------- Cập nhật phiên bản (GitHub) ----------
+   * Đọc @version của file trên GitHub (raw.githubusercontent.com cho phép đọc chéo trang),
+   * lưu kết quả 3 giờ để không gọi liên tục. Có bản mới => hiện nút "⬆ Cập nhật vX" trên thanh công cụ.
+   * Bấm nút => mở link .user.js => Tampermonkey hiện trang Cập nhật (người dùng bấm "Cập nhật").
+   */
+  const UPDATE_URL = 'https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js';
+  const UPD_KEY = 'tm_ghn_nm_update_v1';
+  /** So sánh phiên bản dạng 4.10.2 > 4.9.9 */
+  function newer(a, b) {
+    const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+    return false;
+  }
+  async function checkUpdate(force) {
+    const c = lsGet(UPD_KEY, null);
+    if (!force && c && Date.now() - c.t < 3 * 3600000) return c.latest;
+    try {
+      const r = await fetch(UPDATE_URL + '?t=' + Date.now(), { cache: 'no-store' });
+      const m = (await r.text()).match(/@version\s+(\S+)/);
+      if (!m) throw new Error('không đọc được phiên bản');
+      lsSet(UPD_KEY, { t: Date.now(), latest: m[1] });
+      return m[1];
+    } catch (e) { console.warn('[tmnm] check update', e); return c ? c.latest : null; }
+  }
+  /** Cập nhật nút trên thanh công cụ theo kết quả kiểm tra */
+  async function refreshUpdateUI(force) {
+    const btn = $('.b-upd'), ver = $('.v-ver');
+    if (!btn) return;
+    if (force) ver.textContent = 'v' + VERSION + ' · đang kiểm tra…';
+    const latest = await checkUpdate(force);
+    const has = latest && newer(latest, VERSION);
+    btn.style.display = has ? '' : 'none';
+    btn.textContent = has ? `⬆ Cập nhật v${latest}` : '';
+    ver.textContent = 'v' + VERSION + (has ? ` · có bản mới v${latest}` : latest ? ' · mới nhất' : '');
+    if (force) toast(has ? `Có bản mới v${latest} — bấm "⬆ Cập nhật"` : latest ? `✓ Đang dùng bản mới nhất v${VERSION}` : '✕ Không kiểm tra được (mạng?)');
+    // Báo 1 lần cho mỗi bản mới khi mở giao diện
+    if (has && !force) { const k = 'tm_ghn_nm_upd_seen'; if (localStorage.getItem(k) !== latest) { localStorage.setItem(k, latest); toast(`🔔 Có bản mới v${latest} — bấm "⬆ Cập nhật" trên thanh công cụ`); } }
+  }
+  function doUpdate() {
+    window.open(UPDATE_URL, '_blank');
+    toast('Tampermonkey mở trang cập nhật → bấm "Cập nhật", rồi tải lại trang (F5)');
+    lsSet(UPD_KEY, null);
   }
 
   /* ---------- Tiến độ (throttle 1 lần/khung hình) ---------- */

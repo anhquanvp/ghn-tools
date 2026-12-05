@@ -6,7 +6,7 @@ Bấm link → Tampermonkey mở trang cài → bấm **Cài đặt / Cập nh�
 
 | Tool | Trang | Phiên bản | Link |
 |---|---|---|---|
-| 📦 Nhả mã & Thất lạc kiện | KTC · nhanh.ghn.vn | **v4.6.0** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js) |
+| 📦 Nhả mã & Thất lạc kiện | KTC · nhanh.ghn.vn | **v4.7.0** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js) |
 | 🧊 Backlog luân chuyển & quá hạn | nhanh.ghn.vn | **v2.1.0** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js) |
 | 📊 GHN Ticket Dashboard | noibo.ghn.vn | **v2.17.2** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-ticket-dashboard.user.js) |
 | ✚ GHN Tools (Miễn phạt + Nghỉ việc) | noibo.ghn.vn | **v3.2.4** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-tools.user.js) |
@@ -85,14 +85,15 @@ Userscript quét kiện trên **KTC & Vận tải**, tìm:
 Mỗi kiện là 1 thẻ: thời gian **đóng / xuất kiện**, **mã chuyến, mã chuyến đối tác, tài xế, SĐT, biển số**, danh sách đơn chưa rã, nút **▶ Camera** (thời điểm − 30s) và **📝 Báo phiếu**:
 tự tạo **đánh dấu camera** (cam đóng kiện + cam xuất kiện) → mở phiếu *Kiện hàng bị thiếu đơn* trên `noibo.ghn.vn` và **điền sẵn** (không tự bấm Tạo phiếu).
 
-## 🆕 Có gì mới — v4.6.0
+## 🆕 Có gì mới — v4.7.0
 
+- **Nút cập nhật ngay trong giao diện** (v4.7): cạnh tiêu đề hiện phiên bản đang dùng; khi GitHub có bản mới sẽ hiện nút xanh **⬆ Cập nhật vX** → bấm để Tampermonkey cập nhật. Bấm vào số phiên bản để kiểm tra thủ công.
 - **Kiện đến kho thất lạc**: tự tìm chuyến chở kiện có ghé kho mình → lấy giờ **xe tới / xe rời thực tế** → cắt **cam Xe tới + cam Xe rời** (dùng *Camera NHẬN kiện*) → phiếu **Kiện hàng bị thất lạc** ghi rõ *xe tới mà không dỡ kiện* hoặc *chuyến không ghé kho*.
 - **Kiện đến kho** (v4.5): hiển thị **thời gian nhận kiện / rã kiện**, cắt **cam Nhận + cam Rã** tại kho mình.
 - **Mốc xuất kiện** (v4.4): lấy giờ xuất **tại kho đang kiểm tra**, không còn lấy lần lên xe ở kho sau.
 - **Cấu hình camera** (v4.3): chọn từ danh sách, tách riêng cam **Đóng / Xuất / Nhận / Rã**, mỗi loại chọn được nhiều cam.
 
-### 👉 [CẬP NHẬT NGAY NHẢ MÃ v4.6.0](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js)
+### 👉 [CẬP NHẬT NGAY NHẢ MÃ v4.7.0](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js)
 
 > Sau khi cập nhật: vào **⚙︎ Camera** chọn **Camera NHẬN kiện** và **Camera RÃ kiện** cho kho (1 lần).
 
