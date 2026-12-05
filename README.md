@@ -64,6 +64,7 @@ Userscript quét kiện trên **KTC & Vận tải**, tìm:
 **Theo chiều kiện:**
 - *Kiện rời kho*: trích cam **Đóng kiện + Xuất kiện** → phiếu *Kiện hàng bị thiếu đơn*.
 - *Kiện đến kho*: hiển thị **thời gian nhận kiện / rã kiện** tại kho mình, trích cam **Nhận kiện + Rã kiện**; kiện **quá N ngày vẫn đang luân chuyển** → phiếu *Kiện hàng bị thất lạc* (`kien_that_lac`).
+  Script dò chuyến chở kiện có **ghé kho mình**, lấy giờ **xe tới / xe rời thực tế** và trích cam (dùng nhóm *Camera NHẬN kiện*) để chứng minh xe tới mà không dỡ kiện; nếu chuyến **không ghé kho** thì ghi rõ lịch trình (nghi xếp nhầm chuyến).
 
 Mỗi kiện là 1 thẻ: thời gian **đóng / xuất kiện**, **mã chuyến, mã chuyến đối tác, tài xế, SĐT, biển số**, danh sách đơn chưa rã, nút **▶ Camera** (thời điểm − 30s) và **📝 Báo phiếu**:
 tự tạo **đánh dấu camera** (cam đóng kiện + cam xuất kiện) → mở phiếu *Kiện hàng bị thiếu đơn* trên `noibo.ghn.vn` và **điền sẵn** (không tự bấm Tạo phiếu).
