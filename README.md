@@ -1,5 +1,21 @@
 # GHN Tools — Trợ năng noibo.ghn.vn
 
+## 🔗 Cài đặt / Cập nhật nhanh
+
+Bấm link → Tampermonkey mở trang cài → bấm **Cài đặt / Cập nhật** (đã cài thì bấm lại link để cập nhật ngay).
+
+| Tool | Trang | Phiên bản | Link |
+|---|---|---|---|
+| 📦 Nhả mã & Thất lạc kiện | KTC · nhanh.ghn.vn | **v4.6.0** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js) |
+| 🧊 Backlog luân chuyển & quá hạn | nhanh.ghn.vn | **v1.9.4** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js) |
+| 📊 GHN Ticket Dashboard | noibo.ghn.vn | **v2.17.2** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-ticket-dashboard.user.js) |
+| ✚ GHN Tools (Miễn phạt + Nghỉ việc) | noibo.ghn.vn | **v3.2.4** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-tools.user.js) |
+
+> Script tự cập nhật định kỳ. Muốn lấy ngay: Tampermonkey → **Dashboard** → **Utilities** → **Check for userscript updates**, hoặc bấm lại link ở bảng trên.
+
+---
+
+
 Userscript (Tampermonkey) thêm nút **Trợ năng** trên `noibo.ghn.vn` với 2 tính năng:
 
 | Tính năng | Mô tả |
@@ -75,6 +91,8 @@ tự tạo **đánh dấu camera** (cam đóng kiện + cam xuất kiện) → m
 - **Kiện đến kho** (v4.5): hiển thị **thời gian nhận kiện / rã kiện**, cắt **cam Nhận + cam Rã** tại kho mình.
 - **Mốc xuất kiện** (v4.4): lấy giờ xuất **tại kho đang kiểm tra**, không còn lấy lần lên xe ở kho sau.
 - **Cấu hình camera** (v4.3): chọn từ danh sách, tách riêng cam **Đóng / Xuất / Nhận / Rã**, mỗi loại chọn được nhiều cam.
+
+### 👉 [CẬP NHẬT NGAY NHẢ MÃ v4.6.0](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js)
 
 > Sau khi cập nhật: vào **⚙︎ Camera** chọn **Camera NHẬN kiện** và **Camera RÃ kiện** cho kho (1 lần).
 
