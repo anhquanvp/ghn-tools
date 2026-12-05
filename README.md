@@ -7,7 +7,7 @@ Bấm link → Tampermonkey mở trang cài → bấm **Cài đặt / Cập nh�
 | Tool | Trang | Phiên bản | Link |
 |---|---|---|---|
 | 📦 Nhả mã & Thất lạc kiện | KTC · nhanh.ghn.vn | **v4.6.0** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-nha-ma-that-lac.user.js) |
-| 🧊 Backlog luân chuyển & quá hạn | nhanh.ghn.vn | **v2.0.0** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js) |
+| 🧊 Backlog luân chuyển & quá hạn | nhanh.ghn.vn | **v2.1.0** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js) |
 | 📊 GHN Ticket Dashboard | noibo.ghn.vn | **v2.17.2** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-ticket-dashboard.user.js) |
 | ✚ GHN Tools (Miễn phạt + Nghỉ việc) | noibo.ghn.vn | **v3.2.4** | 👉 [**Cài đặt / Cập nhật**](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-tools.user.js) |
 
@@ -131,6 +131,8 @@ Userscript thêm mục **Báo cáo › Backlog luân chuyển & quá hạn** tr�
 
 ### 👉 [CÀI ĐẶT BACKLOG LUÂN CHUYỂN & QUÁ HẠN](https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js)
 
+> **v2.1.0 – nút ⬆ Cập nhật trong bảng:** mở bảng là tự kiểm tra bản mới (1 lần/giờ); có bản mới hiện nút xanh **⬆ Cập nhật vX** → bấm → Tampermonkey **Update**. Bấm số phiên bản dưới tiêu đề để kiểm tra ngay.
+>
 > **v2.0.0 – 🔎 Tra mã chủ động.** Đã cài rồi: bấm lại link trên → Tampermonkey hiện **Cập nhật / Update** (ghi đè bản cũ, giữ nguyên lịch sử & quyền Tra cứu nội bộ).
 > Nếu Tampermonkey hiện **Cài đặt** thay vì Cập nhật: bạn đang có bản dán tay tên cũ *"GHN – Backlog Luân chuyển ≥36h (thẻ NV)"* → xoá bản đó, giữ bản cài từ link.
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN – Backlog luân chuyển & quá hạn (thẻ NV)
 // @namespace    ghn.tnt.quanpv
-// @version      2.0.0
+// @version      2.1.0
 // @description  Lấy đơn backlog luân chuyển giao/trả từ mốc 36h, tra NVPTTT lấy / giao cuối + thông tin người gửi/nhận + COD (Tra cứu nội bộ), hiển thị thẻ 4x4 / 5x5 có nút copy gửi NV.
 // @author       Phan Văn Quân – Vận hành vùng TNT
 // @updateURL    https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js
@@ -15,7 +15,9 @@
 // @grant        GM_getValue
 // @grant        GM_deleteValue
 // @grant        GM_addValueChangeListener
+// @grant        GM_info
 // @connect      fe-online-gateway.ghn.vn
+// @connect      raw.githubusercontent.com
 // ==/UserScript==
 
 /*
@@ -794,6 +796,57 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   /** Cần tra NV: chưa có; hoặc rỗng do bản cũ lưu lỗi (không có err) → tra ngay; hoặc rỗng có err quá 30 phút */
   const nvNeedsFetch = (R, now) => !R.nv || (!R.nv.id && (!R.nv.err || now - (R.nvAt || 0) > NV_EMPTY_TTL));
 
+  /* ===================== ⬆ KIỂM TRA CẬP NHẬT =====================
+   * Đọc @version của bản trên GitHub (raw, chống cache bằng ?t=) và so với bản đang chạy (GM_info).
+   * Tự kiểm tra khi mở bảng, tối đa 1 lần/giờ; bấm số phiên bản để kiểm tra ngay.
+   * Bấm "⬆ Cập nhật" → mở link .user.js → Tampermonkey hiện trang Cập nhật (ghi đè, giữ dữ liệu).
+   */
+  const UPDATE_URL = 'https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js';
+  const UPD_KEY = 'lcbl_update_v1';
+  const UPD_EVERY = 3600 * 1000;
+  const curVersion = () => { try { return GM_info.script.version; } catch (e) { return '0'; } };
+  /** So sánh phiên bản dạng 1.9.10 > 1.9.4 */
+  const verCmp = (a, b) => {
+    const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 ? 1 : -1; }
+    return 0;
+  };
+  let updInfo = safeJSON(localStorage.getItem(UPD_KEY)) || null; // {latest, at}
+  function checkUpdate(force) {
+    if (!force && updInfo && Date.now() - updInfo.at < UPD_EVERY) { renderUpdate(); return Promise.resolve(updInfo); }
+    renderUpdate('checking');
+    return new Promise((resolve) => {
+      GM_xmlhttpRequest({
+        method: 'GET', url: UPDATE_URL + '?t=' + Date.now(), timeout: 15000,
+        headers: { 'Cache-Control': 'no-cache' },
+        onload: (r) => {
+          const m = /@version\s+([\d.]+)/.exec(r.responseText || '');
+          if (r.status === 200 && m) { updInfo = { latest: m[1], at: Date.now() }; try { localStorage.setItem(UPD_KEY, JSON.stringify(updInfo)); } catch (e) { /* đầy */ } }
+          renderUpdate(r.status === 200 && m ? '' : 'error'); resolve(updInfo);
+        },
+        onerror: () => { renderUpdate('error'); resolve(updInfo); },
+        ontimeout: () => { renderUpdate('error'); resolve(updInfo); },
+      });
+    });
+  }
+  /** Vẽ số phiên bản + nút cập nhật trên thanh công cụ */
+  function renderUpdate(state) {
+    if (!root) return;
+    const v = root.querySelector('[data-a="ver"]'), b = root.querySelector('[data-a="upd"]');
+    const cur = curVersion(), latest = updInfo?.latest;
+    const newer = latest && verCmp(latest, cur) > 0;
+    v.textContent = state === 'checking' ? `v${cur} · đang kiểm tra…` : state === 'error' ? `v${cur} · lỗi kiểm tra – bấm thử lại`
+      : newer ? `v${cur}` : `v${cur} · mới nhất ✓`;
+    v.title = updInfo ? `Kiểm tra lúc ${new Date(updInfo.at).toLocaleTimeString('vi-VN')} – bấm để kiểm tra lại` : 'Bấm để kiểm tra cập nhật';
+    b.style.display = newer ? '' : 'none';
+    b.textContent = `⬆ Cập nhật v${latest || ''}`;
+  }
+  function doUpdate() {
+    // Mở link .user.js → Tampermonkey chặn lại và hiện trang Cập nhật (cùng @name/@namespace → ghi đè bản cũ)
+    window.open(UPDATE_URL, '_blank');
+    toast('Đã mở trang cập nhật – bấm "Cập nhật / Update" trong Tampermonkey rồi tải lại trang');
+  }
+
   /* ===================== 🔎 TRA MÃ CHỦ ĐỘNG =====================
    * Người dùng dán mã đơn → tra như đơn backlog (OMS, NV, người nhận, COD, lịch sử đơn) và LƯU LẠI:
    *  - Dữ liệu từng mã vào lịch sử IndexedDB (tra lại mã cũ → 0 request).
@@ -1139,6 +1192,9 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   #lcbl .manpop textarea{min-height:140px;border-radius:12px;border:1px solid rgba(0,0,0,.1);background:rgba(255,255,255,.8);padding:8px 10px;font:13px/1.5 ui-monospace,Menlo,monospace;resize:vertical;outline:none}
   #lcbl .manpop textarea:focus{border-color:#0a84ff;box-shadow:0 0 0 3px rgba(10,132,255,.18)}
   #lcbl .manrow{display:flex;align-items:center;gap:8px} #lcbl .manrow .mut{margin-right:auto;font-size:12px}
+  #lcbl .ver{cursor:pointer;color:#0a84ff;text-decoration:none} #lcbl .ver:hover{text-decoration:underline}
+  #lcbl .btn.upd{background:linear-gradient(180deg,#34c759,#248a3d);color:#fff;border-color:rgba(255,255,255,.4);animation:lcblPulseG 1.8s infinite}
+  @keyframes lcblPulseG{0%,100%{box-shadow:0 0 0 0 rgba(52,199,89,.45)}50%{box-shadow:0 0 0 7px rgba(52,199,89,0)}}
   #lcbl .x{margin-left:auto;width:32px;padding:0;font-size:16px}
   #lcbl .stats{display:flex;gap:8px;flex-wrap:wrap}
   #lcbl .stat{padding:8px 14px;min-width:110px}
@@ -1178,7 +1234,8 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       <div class="bg"></div>
       <div class="wrap">
         <div class="glass bar">
-          <div class="ttl">Backlog luân chuyển & quá hạn<small>LC từ ngưỡng chọn · Giao / ƯT giao / Trả từ 96h · NVPTTT chịu trách nhiệm</small></div>
+          <div class="ttl">Backlog luân chuyển & quá hạn<small>LC từ ngưỡng chọn · Giao / ƯT giao / Trả từ 96h · <a class="ver" data-a="ver"></a></small></div>
+          <button class="btn upd" data-a="upd" style="display:none" title="Có phiên bản mới trên GitHub"></button>
           <select data-k="hubMode" title="Phạm vi kho">
             <option value="current">Kho đang chọn</option>
             <option value="all">Tất cả kho được phân quyền</option>
@@ -1271,6 +1328,8 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       if (a === 'trash') { mp.classList.remove('on'); pop.classList.toggle('on'); if (pop.classList.contains('on')) { histMaintain(false).then(renderHist).catch(() => {}); } return; }
       if (a === 'close') { root.classList.remove('on'); syncMenuActive(); }
       if (a === 'grant') grantTCNB();
+      if (a === 'ver') { checkUpdate(true).then(() => toast(updInfo && verCmp(updInfo.latest, curVersion()) > 0 ? `Có bản mới v${updInfo.latest}` : 'Đang dùng bản mới nhất')); return; }
+      if (a === 'upd') { doUpdate(); return; }
       if (a === 'retrycod') retryCOD();
       if (a === 'force') load(true);
       if (a === 'gc') { const r = await histMaintain(true); renderHist(); toast(`Đã dọn: xoá ${r.expired + r.trimmed} mã cũ`); }
@@ -1540,6 +1599,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
 
   function openPanel() {
     buildUI(); root.classList.add('on'); syncMenuActive(); render(); renderManCount();
+    checkUpdate(false);
     if (!histInfo) histMaintain(false).then(renderHist).catch(() => {});
     if (!DATA.length && !busy) {
       busy = true;
