@@ -69,6 +69,15 @@ Userscript quét kiện trên **KTC & Vận tải**, tìm:
 Mỗi kiện là 1 thẻ: thời gian **đóng / xuất kiện**, **mã chuyến, mã chuyến đối tác, tài xế, SĐT, biển số**, danh sách đơn chưa rã, nút **▶ Camera** (thời điểm − 30s) và **📝 Báo phiếu**:
 tự tạo **đánh dấu camera** (cam đóng kiện + cam xuất kiện) → mở phiếu *Kiện hàng bị thiếu đơn* trên `noibo.ghn.vn` và **điền sẵn** (không tự bấm Tạo phiếu).
 
+## 🆕 Có gì mới — v4.6.0
+
+- **Kiện đến kho thất lạc**: tự tìm chuyến chở kiện có ghé kho mình → lấy giờ **xe tới / xe rời thực tế** → cắt **cam Xe tới + cam Xe rời** (dùng *Camera NHẬN kiện*) → phiếu **Kiện hàng bị thất lạc** ghi rõ *xe tới mà không dỡ kiện* hoặc *chuyến không ghé kho*.
+- **Kiện đến kho** (v4.5): hiển thị **thời gian nhận kiện / rã kiện**, cắt **cam Nhận + cam Rã** tại kho mình.
+- **Mốc xuất kiện** (v4.4): lấy giờ xuất **tại kho đang kiểm tra**, không còn lấy lần lên xe ở kho sau.
+- **Cấu hình camera** (v4.3): chọn từ danh sách, tách riêng cam **Đóng / Xuất / Nhận / Rã**, mỗi loại chọn được nhiều cam.
+
+> Sau khi cập nhật: vào **⚙︎ Camera** chọn **Camera NHẬN kiện** và **Camera RÃ kiện** cho kho (1 lần).
+
 ## 🚀 Cài đặt
 
 1. Cài **Tampermonkey** (như trên), bật **Developer mode** nếu Chrome yêu cầu.
