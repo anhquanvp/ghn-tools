@@ -59,7 +59,11 @@ Userscript quét kiện trên **KTC & Vận tải**, tìm:
 | Loại | Điều kiện |
 |---|---|
 | 🟠 **Nhả mã** | Kiện **Kết thúc** nhưng còn đơn **chưa rã** |
-| 🔴 **Thất lạc kiện** | Kiện đã **xuất ≥ N ngày** (mặc định 3) nhưng chưa nhận / chưa rã |
+| 🔴 **Thất lạc kiện** | Kiện đã **xuất ≥ N ngày** (mặc định 3, tính từ lúc xuất tại kho kiểm tra) nhưng chưa nhận / chưa rã |
+
+**Theo chiều kiện:**
+- *Kiện rời kho*: trích cam **Đóng kiện + Xuất kiện** → phiếu *Kiện hàng bị thiếu đơn*.
+- *Kiện đến kho*: hiển thị **thời gian nhận kiện / rã kiện** tại kho mình, trích cam **Nhận kiện + Rã kiện**; kiện **quá N ngày vẫn đang luân chuyển** → phiếu *Kiện hàng bị thất lạc* (`kien_that_lac`).
 
 Mỗi kiện là 1 thẻ: thời gian **đóng / xuất kiện**, **mã chuyến, mã chuyến đối tác, tài xế, SĐT, biển số**, danh sách đơn chưa rã, nút **▶ Camera** (thời điểm − 30s) và **📝 Báo phiếu**:
 tự tạo **đánh dấu camera** (cam đóng kiện + cam xuất kiện) → mở phiếu *Kiện hàng bị thiếu đơn* trên `noibo.ghn.vn` và **điền sẵn** (không tự bấm Tạo phiếu).
@@ -77,7 +81,7 @@ Script **tự cập nhật** khi có bản mới.
 
 1. Mở **KTC & Vận tải** → menu *Quản lý kiện hàng* → **Nhả mã & Thất lạc kiện** (trang Lastmile: menu *Báo cáo*).
 2. Chọn khoảng ngày (Hôm nay / 3N / 7N / 14N / 30N) → **⟳ Quét dữ liệu**.
-3. **⚙︎ Camera** (làm 1 lần mỗi kho): **⟳ Tải danh sách camera của kho** → tích chọn cam **Đóng kiện** và cam **Xuất kiện** (chọn được nhiều cam) → Lưu. Có thể nhập MSNV để tự **chia sẻ đánh dấu** cho người xử lý phiếu.
+3. **⚙︎ Camera** (làm 1 lần mỗi kho): **⟳ Tải danh sách camera của kho** → tích chọn cam **Đóng kiện**, **Xuất kiện**, **Nhận kiện**, **Rã kiện** (mỗi loại chọn được nhiều cam) → Lưu. Có thể nhập MSNV để tự **chia sẻ đánh dấu** cho người xử lý phiếu.
 4. Bấm **📝 Báo phiếu** trên thẻ → để yên tab camera chạy ~20–40s → tab tự chuyển sang phiếu đã điền → kiểm tra, đính kèm, tự bấm **Tạo phiếu**.
 
 ## ⚠️ Lưu ý

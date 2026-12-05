@@ -2,7 +2,7 @@
 // @name         GHN KTC - Nhả mã & Thất lạc kiện (+ Camera)
 // @author       Phan Văn Quân - TNT
 // @namespace    ghn.tnt.phanvanquan
-// @version      4.4.0
+// @version      4.5.0
 // @description  [v4: tự tạo ĐÁNH DẤU camera đóng/xuất kiện & điền link đánh dấu vào phiếu] Quét kiện: (1) Kiện KẾT THÚC còn đơn chưa rã => NHẢ MÃ; (2) Kiện xuất ≥ N ngày chưa nhận/chưa rã => THẤT LẠC KIỆN. Giao diện kính mờ đồng bộ với "Backlog LC & quá hạn", gắn vào menu trái của nhanh.ghn.vn. Mỗi kiện 1 thẻ: thời gian đóng/xuất kiện + nút mở camera (thời điểm - 30s).
 // @match        https://nhanh.ghn.vn/*
 // @match        https://noibo.ghn.vn/ghn-ticket/*
@@ -17,7 +17,7 @@
   'use strict';
   // Chống chạy 2 lần trên cùng trang (VD: cài trùng script trong Tampermonkey)
   if (window.__tmnmLoaded) return;
-  window.__tmnmLoaded = '4.4.0';
+  window.__tmnmLoaded = '4.5.0';
 
   /* =====================================================================
    * 1. CẤU HÌNH
@@ -46,6 +46,7 @@
     CACHE_KEEP_DAYS: 45,           // xoá bản ghi cũ hơn 45 ngày
     // Phiếu "Kiện hàng bị thiếu đơn" trên noibo.ghn.vn
     TICKET_URL: 'https://noibo.ghn.vn/ghn-ticket/create-ticket?type=kien_thieu_don',
+    TICKET_BASE: 'https://noibo.ghn.vn/ghn-ticket/create-ticket?type=', // + kien_thieu_don | kien_that_lac
     TICKET_ORIGIN: 'https://noibo.ghn.vn',
     KTC_ORIGIN: 'https://nhanh.ghn.vn',
     TICKET_DEADLINE_H: 24,         // hạn phản hồi đề xuất trong nội dung phiếu
@@ -67,6 +68,11 @@
   const BM_STORE_KEY = 'tm_ghn_nm_bookmarks_v1'; // mã kiện -> link đánh dấu đã tạo (dùng lại 30 ngày)
   const BM_TTL_MS = 29 * 86400000;        // đánh dấu camera hết hạn sau 30 ngày (theo app camera)
   const BM_BASE = 'https://nhanh.ghn.vn/camera/bookmark/';
+  // Loại mốc camera — khai báo ở đầu vì dùng chung cho trang KTC VÀ trang camera
+  // (trang camera thoát sớm, khai báo phía dưới sẽ chưa khởi tạo => lỗi TDZ)
+  const KINDS = { pack: 'Đóng kiện', ship: 'Xuất kiện', recv: 'Nhận kiện', unpack: 'Rã kiện' };
+  const KIND_ICON = { pack: '📦', ship: '🚚', recv: '📥', unpack: '🗃️' };
+  const KIND_KEYS = ['pack', 'ship', 'recv', 'unpack'];
   const isKTC = location.hostname === 'nhanh.ghn.vn' && location.pathname.startsWith(CFG.KTC_BASE);
 
   /* =====================================================================
@@ -230,8 +236,9 @@
 
     // 3) Đơn thiếu: bấm "Tra cứu" (ô nhập mã đơn chỉ hiện sau khi tra cứu),
     //    rồi dán danh sách mã vào ô nhập thủ công và bấm "Thêm" (đã kiểm chứng trên trang thật)
-    if (!d.orders || !d.orders.length) bad('Đơn thiếu: không có đơn chưa rã (kiện treo/đã rã hết) — chọn tay nếu cần');
-    if (d.orders && d.orders.length) {
+    // Phiếu "Kiện thất lạc" không có mục chọn đơn => bỏ qua bước này
+    if (d.ticketType !== 'kien_that_lac' && (!d.orders || !d.orders.length)) bad('Đơn thiếu: không có đơn chưa rã (kiện treo/đã rã hết) — chọn tay nếu cần');
+    if (d.ticketType !== 'kien_that_lac' && d.orders && d.orders.length) {
       const look = btnByText('Tra cứu');
       if (look) look.click();
       const ta = await waitFor(() => byPh(/mã đơn bị thiếu/i, 'textarea'), 8000);
@@ -266,7 +273,8 @@
       <div style="padding:8px;border-radius:10px;background:rgba(255,159,10,.14);color:#a05a00;font-weight:600;margin-bottom:6px">
         Kiểm tra lại từng ô, đính kèm ảnh/clip camera rồi tự bấm “Tạo phiếu”.
       </div>
-      <div>${/\/camera\/bookmark\//.test(d.camPack || d.camShip || '') ? '📌 Đánh dấu' : '🎥 Camera'}: ${a(d.camPack, 'Đóng kiện')} · ${a(d.camShip, 'Xuất kiện')}</div>`;
+      <div>${(d.cams || [{ label: 'Đóng kiện', url: d.camPack }, { label: 'Xuất kiện', url: d.camShip }])
+        .map((c) => `${/\/camera\/bookmark\//.test(c.url || '') ? '📌' : '🎥'} ${a(c.url, c.label)}`).join(' · ')}</div>`;
     document.body.appendChild(el);
     el.querySelector('#tmnm-tk-x').onclick = () => el.remove();
   }
@@ -391,7 +399,7 @@
     const st = (it) => it.status === 'ok' ? (it.bmId ? `<a href="${BM_BASE}${esc(it.bmId)}" target="_blank" style="color:#0a84ff;font-weight:600">✓ đã lưu</a>` : '✓ đã lưu')
       : it.status === 'err' ? `<span style="color:#d70015">✕ ${esc(it.msg || 'lỗi')}</span>` : '<span style="color:#8e8e93">… chờ</span>';
     el.innerHTML = `<b style="font-size:14px">📌 Đánh dấu camera · ${esc(job.pkg)}</b>
-      ${job.items.map((it) => `<div>${it.kind === 'pack' ? 'Đóng kiện' : 'Xuất kiện'} · ${esc(it.label || 'Cam ' + it.cameraId)}: ${st(it)}</div>`).join('')}
+      ${job.items.map((it) => `<div>${KINDS[it.kind] || it.kind} · ${esc(it.label || 'Cam ' + it.cameraId)}: ${st(it)}</div>`).join('')}
       <div style="margin-top:6px;padding:6px 8px;border-radius:10px;background:rgba(10,132,255,.1);color:#0a5bd4;font-weight:600">${esc(msg || '')}</div>`;
   }
 
@@ -408,7 +416,7 @@
       const onRightPage = u.pathname === `/camera/watch/${pending.hubId}/detail`
         && u.searchParams.get('vrId') === pending.vrId && u.searchParams.get('cameraId') === String(pending.cameraId);
       if (!onRightPage) { location.href = camWatchUrl(pending); return; }
-      camPanel(job, `Đang tạo đánh dấu ${pending.kind === 'pack' ? 'đóng kiện' : 'xuất kiện'}…`);
+      camPanel(job, `Đang tạo đánh dấu ${(KINDS[pending.kind] || '').toLowerCase()}…`);
       try {
         const btn = await waitFor(() => document.querySelector('button[aria-label="Đánh dấu"]'), 25000);
         if (!btn) throw new Error('không thấy nút Đánh dấu (trang camera chưa tải xong?)');
@@ -499,7 +507,7 @@
     if (job.next === 'ticket') {
       camPanel(job, `Xong ${ok}/${job.items.length} đánh dấu — đang mở phiếu…`);
       await sleep(1200);
-      location.href = CFG.TICKET_URL; // tab vẫn giữ opener = tab KTC => trang phiếu nhận dữ liệu như cũ
+      location.href = job.ticketUrl || CFG.TICKET_URL; // tab vẫn giữ opener = tab KTC => trang phiếu nhận dữ liệu như cũ
     } else camPanel(job, `Xong ${ok}/${job.items.length} đánh dấu. Có thể đóng tab này.`);
   }
 
@@ -566,13 +574,16 @@
    * Tự chuyển dạng cũ { vrId, camPack, camShip } sang dạng mới.
    */
   function normCam(c) {
-    if (!c) return { pack: [], ship: [] };
-    if (Array.isArray(c.pack) || Array.isArray(c.ship)) return { pack: c.pack || [], ship: c.ship || [] };
+    const E = { pack: [], ship: [], recv: [], unpack: [] };
+    if (!c) return E;
+    if (['pack', 'ship', 'recv', 'unpack'].some((k) => Array.isArray(c[k]))) {
+      return { pack: c.pack || [], ship: c.ship || [], recv: c.recv || [], unpack: c.unpack || [] };
+    }
     const one = (id) => (c.vrId && id ? [{ vrId: c.vrId, cameraId: String(id) }] : []);
-    return { pack: one(c.camPack), ship: one(c.camShip || c.camPack) };
+    return Object.assign(E, { pack: one(c.camPack), ship: one(c.camShip || c.camPack) });
   }
   const camsOf = (hub, kind) => normCam(loadCamCfg()[hub])[kind] || [];
-  const hasCam = (hub) => { const c = normCam(loadCamCfg()[hub]); return c.pack.length + c.ship.length > 0; };
+  const hasCam = (hub, kinds) => { const c = normCam(loadCamCfg()[hub]); return (kinds || ['pack', 'ship', 'recv', 'unpack']).some((k) => c[k].length > 0); };
   /** Nhãn camera: "Cam 05" (+ tên đầu ghi nếu kho có nhiều đầu ghi) */
   function camLabel(hub, cam) {
     const cat = loadCatalog()[hub];
@@ -722,8 +733,10 @@
       const all = ri.data || [];
       d.totalItems = all.length;
       d.items = all.filter((it) => it.status === ITEM_NOT_UNPACKED).map((it) => ({ orderCode: it.orderCode }));
-      const u = all.find((it) => it.status === 'UNPACKED' && it.unpackedTime);
-      d.unpack = u ? { by: `${u.unpackedById || ''} - ${u.unpackedByName || ''}`, time: u.unpackedTime } : null;
+      const ups = all.filter((it) => it.status === 'UNPACKED' && it.unpackedTime)
+        .sort((a, b) => new Date(a.unpackedTime) - new Date(b.unpackedTime));
+      const u = ups[0];
+      d.unpack = u ? { by: `${u.unpackedById || ''} - ${u.unpackedByName || ''}`, time: u.unpackedTime, last: ups[ups.length - 1].unpackedTime } : null;
     } else if (isNotFound(ri)) { d.totalItems = 0; d.items = []; }
     else d.error = 'Đơn trong kiện: ' + ((ri && ri.message) || 'lỗi');
     return d;
@@ -800,6 +813,33 @@
   }
 
   const shipOf = (r) => r.ship || (r.ship = hubShip(r));
+
+  /* ---------- Kiện ĐẾN kho: mốc nhận & rã tại kho đang kiểm tra ---------- */
+  /** Kiện đến kho đang kiểm tra (kho nhận = kho mình, kho gửi là kho khác) */
+  const isIncoming = (r) => String(r.pkg.toLocationId) === String(r.hubId) && String(r.pkg.fromLocationId) !== String(r.hubId);
+  /** Mốc NHẬN kiện tại kho mình = lần dỡ kiện (DROPOFF*) mới nhất tại kho; dự phòng arrivalTime */
+  function hubRecv(r) {
+    const legs = (r.d && r.d.legs) || [];
+    const leg = legs.find((l) => /^DROPOFF/.test(l.act || '') && String(l.loc) === String(r.hubId));
+    if (leg) return { time: leg.time, leg };
+    if (isIncoming(r) && r.pkg.arrivalTime && r.pkg.status !== 'TRANSPORTING') return { time: r.pkg.arrivalTime, leg: null };
+    return { time: null, leg: null };
+  }
+  /** Mốc RÃ kiện = unpackTime của kiện; dự phòng giờ rã đơn sớm nhất; kiện kết thúc dùng completedTime */
+  function hubUnpack(r) {
+    const p = r.pkg, u = r.d && r.d.unpack;
+    return { time: p.unpackTime || (u && u.time) || (p.status === 'COMPLETED' ? p.completedTime : null), by: u ? u.by : '' };
+  }
+  /** Các mốc camera theo chiều kiện: rời kho => Đóng + Xuất; đến kho => Nhận + Rã (camera của kho mình) */
+  function camEvents(r) {
+    if (isIncoming(r)) return [{ kind: 'recv', time: hubRecv(r).time }, { kind: 'unpack', time: hubUnpack(r).time }];
+    const sh = shipOf(r);
+    return [{ kind: 'pack', time: r.pkg.packTime || r.pkg.createdTime }, { kind: 'ship', time: sh.src === 'hub' ? sh.time : null }];
+  }
+  /** Kiện đến kho quá N ngày vẫn đang luân chuyển => phiếu Kiện thất lạc; còn lại => phiếu Kiện thiếu đơn */
+  const ticketTypeOf = (r) => (isIncoming(r) && r.pkg.status === 'TRANSPORTING' ? 'kien_that_lac' : 'kien_thieu_don');
+  const ticketUrlOf = (r) => CFG.TICKET_BASE + ticketTypeOf(r);
+  const TICKET_NAME = { kien_that_lac: 'Kiện hàng bị thất lạc', kien_thieu_don: 'Kiện hàng bị thiếu đơn' };
 
   /** Hành trình theo thứ tự thời gian: 22392000 → 21123000 → 1121 */
   function routePath(d, pkg) {
@@ -1016,12 +1056,16 @@
             <div class="camlist c-list" data-kind="pack"></div>
             <div class="camhd"><b>🚚 Camera XUẤT kiện</b><span>chọn 1 hoặc nhiều</span></div>
             <div class="camlist c-list" data-kind="ship"></div>
+            <div class="camhd"><b>📥 Camera NHẬN kiện</b><span>kiện đến kho · chọn 1 hoặc nhiều</span></div>
+            <div class="camlist c-list" data-kind="recv"></div>
+            <div class="camhd"><b>🗃️ Camera RÃ kiện</b><span>kiện đến kho · chọn 1 hoặc nhiều</span></div>
+            <div class="camlist c-list" data-kind="unpack"></div>
             <div class="caminfo c-catinfo"></div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 8px">
               <button class="btn sm b-cat" type="button" title="Mở trang camera của kho để script ghi lại danh sách đầu ghi & camera">⟳ Tải danh sách camera của kho</button>
             </div>
             <label>Hoặc thêm tay: dán link 1 camera (…/detail?vrId=…&cameraId=…)
-              <span style="display:flex;gap:6px"><input class="c-link" style="flex:1"><button class="btn sm b-addp" type="button">+ Đóng</button><button class="btn sm b-adds" type="button">+ Xuất</button></span></label>
+              <span style="display:flex;gap:6px"><input class="c-link" style="flex:1"><button class="btn sm b-addp" type="button">+ Đóng</button><button class="btn sm b-adds" type="button">+ Xuất</button><button class="btn sm b-addr" type="button">+ Nhận</button><button class="btn sm b-addu" type="button">+ Rã</button></span></label>
           </div>
           <div class="row">
             <label>Độ dài playback (phút)<input type="number" class="c-win" min="1" value="${PREF.win}"></label>
@@ -1084,6 +1128,8 @@
     };
     $('.b-addp').onclick = () => addFromLink('pack');
     $('.b-adds').onclick = () => addFromLink('ship');
+    $('.b-addr').onclick = () => addFromLink('recv');
+    $('.b-addu').onclick = () => addFromLink('unpack');
     $('.b-cat').onclick = () => {
       const w = window.open(`/camera/watch/${getHubId()}`, 'tmnm-catalog');
       if (!w) return toast('✕ Trình duyệt chặn mở tab — cho phép popup với nhanh.ghn.vn');
@@ -1270,8 +1316,8 @@
   function cardHTML(r, i) {
     const p = r.pkg, t = TYPE[r.type];
     const SH = shipOf(r), packIso = p.packTime || p.createdTime, shipIso = SH.time;
-    const camPack = buildCamUrl(r.hubId, packIso, 'pack', PREF.win);
-    const camShip = buildCamUrl(r.hubId, shipIso, 'ship', PREF.win);
+    const inc = isIncoming(r), RV = hubRecv(r), UN = hubUnpack(r), EV = camEvents(r);
+    const tType = ticketTypeOf(r);
     const days = shipIso ? (hoursSince(shipIso) / 24) : null;
     const codes = r.items.map((x) => x.orderCode);
     const L = lastLeg(r.d || {}) || {};
@@ -1285,10 +1331,16 @@
           <span class="tag">${t.label}</span>
           <span class="tag s">${esc(PKG_STATUS[p.status] || p.status)}</span>
           ${r.ghost ? '<span class="tag s" title="Mọi đơn đã rã nhưng kiện chưa được nhận/kết thúc">Kiện treo</span>' : ''}
+          ${inc ? '<span class="tag s" style="background:#0a84ff" title="Kiện đến kho đang kiểm tra">Kiện đến</span>' : ''}
           <button class="btn cp1" data-copy="${esc(p.code)}" data-msg="Đã copy mã kiện" title="Copy mã kiện">⧉</button>
         </div>
         <div class="cb">
-          <div class="r"><span class="k">Kho nhận</span><span class="v"><b>${esc(p.toLocationId)}</b> ${esc(p.toLocationName)}${p.routeCode ? ' · tuyến ' + esc(p.routeCode) : ''}</span></div>
+          ${inc
+            ? `<div class="r"><span class="k">Kho gửi</span><span class="v"><b>${esc(p.fromLocationId)}</b> ${esc(p.fromLocationName)}${p.routeCode ? ' · tuyến ' + esc(p.routeCode) : ''}</span></div>
+          <div class="r"><span class="k">Đóng kiện</span><span class="v">${fmtVN(packIso)}</span></div>
+          <div class="r"><span class="k">Xuất kiện</span><span class="v">${fmtVN(shipIso)} tại ${esc(SH.at || p.fromLocationId)}${SH.leg && SH.leg.trip ? ' · ' + esc(SH.leg.trip) : ''}</span></div>
+          <div class="r"><span class="k">Nhận kiện</span><span class="v"><b>${fmtVN(RV.time)}</b>${RV.leg && RV.leg.trip ? ' · chuyến ' + esc(RV.leg.trip) + (RV.leg.plate ? ' · ' + esc(RV.leg.plate) : '') : ''}</span></div>`
+            : `<div class="r"><span class="k">Kho nhận</span><span class="v"><b>${esc(p.toLocationId)}</b> ${esc(p.toLocationName)}${p.routeCode ? ' · tuyến ' + esc(p.routeCode) : ''}</span></div>`}
           ${p.completedTime ? `<div class="r"><span class="k">Kết thúc</span><span class="v">${fmtVN(p.completedTime)}</span></div>` : ''}
           <div class="r"><span class="k">Người đóng</span><span class="v">${esc(p.createdById)} - ${esc(p.createdByName)}</span></div>
           ${L.trip ? `<div class="r"><span class="k">Tài xế</span><span class="v">${esc(L.driver)}${L.partner ? ' · ' + esc(L.partner) : ''}</span></div>
@@ -1297,17 +1349,21 @@
           <div class="r"><span class="k">Sự kiện cuối</span><span class="v">${actText(L.act)} · ${esc(L.loc)} ${esc(L.locName)} · ${fmtVN(L.time)}</span></div>
           <div class="r"><span class="k">Hành trình</span><span class="v">${esc(routePath(r.d, p))}</span></div>` : ''}
           ${!L.trip && r.d && r.d.noTrip ? `<div class="r"><span class="k">Chuyến</span><span class="v" style="color:#a05a00;font-weight:600">⚠ ${esc(r.d.noTrip)}</span></div>` : ''}
-          ${(() => { const bm = getBookmarks(p.code); if (!bm) return `<div class="r"><span class="k">Đánh dấu</span><span class="v"><a href="#" data-bm="${esc(p.code)}" style="color:#0a84ff;font-weight:600">📌 Tạo đánh dấu cam đóng/xuất</a></span></div>`;
-            const a = (k, t) => bm[k].length ? `${t}: ` + bm[k].map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener" style="color:#0a84ff;font-weight:600">${esc(x.label || 'xem')} ✓</a>`).join(', ') : `<span style="color:#8e8e93">${t} ✕</span>`;
-            return `<div class="r"><span class="k">Đánh dấu</span><span class="v">📌 ${a('pack', 'Đóng')} · ${a('ship', 'Xuất')}</span></div>`; })()}
+          ${(() => { const bm = getBookmarks(p.code); const names = EV.map((e) => KINDS[e.kind].replace(' kiện', '').toLowerCase()).join('/');
+            if (!bm) return `<div class="r"><span class="k">Đánh dấu</span><span class="v"><a href="#" data-bm="${esc(p.code)}" style="color:#0a84ff;font-weight:600">📌 Tạo đánh dấu cam ${names}</a></span></div>`;
+            const a = (k) => { const t = KINDS[k].replace(' kiện', ''); return bm[k].length ? `${t}: ` + bm[k].map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener" style="color:#0a84ff;font-weight:600">${esc(x.label || 'xem')} ✓</a>`).join(', ') : `<span style="color:#8e8e93">${t} ✕</span>`; };
+            return `<div class="r"><span class="k">Đánh dấu</span><span class="v">📌 ${EV.map((e) => a(e.kind)).join(' · ')}</span></div>`; })()}
           ${r.d && r.d.unpack ? `<div class="r"><span class="k">Người rã</span><span class="v">${esc(r.d.unpack.by)} · ${fmtVN(r.d.unpack.time)}</span></div>` : ''}
           ${r.ghost ? `<div class="r"><span class="k">Lưu ý</span><span class="v" style="color:#a05a00;font-weight:600">⚠ Toàn bộ ${r.totalItems} đơn đã rã, kiện vẫn "${esc(PKG_STATUS[p.status] || p.status)}" — kiện treo trạng thái, cần kho nhận xác nhận & kết thúc kiện</span></div>` : ''}
           ${codes.length ? `<div class="od" data-copy="${esc(codes.join('\n'))}" data-msg="Đã copy ${codes.length} mã đơn" title="Bấm để copy">${codes.map(esc).join(', ')}</div>` : ''}
           ${r.error ? `<div class="r"><span class="k">Lỗi</span><span class="v" style="color:#ff3b30">${esc(r.error)}</span></div>` : ''}
         </div>
         <div class="money">
-          <span title="${fmtVN(packIso)}"><i>Đóng kiện</i><b>${fmtShort(packIso)}</b></span>
-          <span title="Xuất tại kho ${esc(SH.at || '')}: ${fmtVN(shipIso)}${SH.src === 'pkg' ? ' (chưa có lịch sử chuyến — dùng mốc lên chuyến của kiện)' : ''}"><i>Xuất kiện${SH.src === 'hub' ? '' : ' · ' + esc(SH.at || '')}</i><b>${fmtShort(shipIso)}</b></span>
+          ${inc
+            ? `<span title="Nhận tại kho ${esc(r.hubId)}: ${fmtVN(RV.time)}"><i>Nhận kiện</i><b>${RV.time ? fmtShort(RV.time) : (p.status === 'TRANSPORTING' ? 'Chưa nhận' : '—')}</b></span>
+          <span title="Rã kiện: ${fmtVN(UN.time)}${UN.by ? ' · ' + esc(UN.by) : ''}"><i>Rã kiện</i><b>${UN.time ? fmtShort(UN.time) : 'Chưa rã'}</b></span>`
+            : `<span title="${fmtVN(packIso)}"><i>Đóng kiện</i><b>${fmtShort(packIso)}</b></span>
+          <span title="Xuất tại kho ${esc(SH.at || '')}: ${fmtVN(shipIso)}${SH.src === 'pkg' ? ' (chưa có lịch sử chuyến — dùng mốc lên chuyến của kiện)' : ''}"><i>Xuất kiện${SH.src === 'hub' ? '' : ' · ' + esc(SH.at || '')}</i><b>${fmtShort(shipIso)}</b></span>`}
           <span><i>Chưa rã · xuất</i><b class="${codes.length || days >= PREF.days ? 'red' : ''}">${codes.length}/${r.totalItems ?? '?'} · ${days == null ? '—' : days.toFixed(1) + 'n'}</b></span>
         </div>
         <div class="money m2">
@@ -1315,7 +1371,7 @@
           ${tile('Biển số', L.plate, 'Đã copy biển số')}
           ${tile('SĐT tài xế', L.phone, 'Đã copy SĐT tài xế')}
         </div>
-        <div class="acts">${camBtn(camPack, '▶ Cam đóng')}${camBtn(camShip, '▶ Cam xuất')}<button class="btn sm tk" data-ticket="${esc(p.code)}" title="Tạo đánh dấu camera (nếu bật) rồi mở phiếu Kiện thiếu đơn & điền sẵn">📝 Báo phiếu</button></div>
+        <div class="acts">${EV.map((e) => camBtn(buildCamUrl(r.hubId, e.time, e.kind, PREF.win), '▶ Cam ' + KINDS[e.kind].replace(' kiện', '').toLowerCase())).join('')}<button class="btn sm tk" data-ticket="${esc(p.code)}" title="Tạo đánh dấu camera (nếu bật) rồi mở phiếu ${TICKET_NAME[tType]} & điền sẵn">📝 ${tType === 'kien_that_lac' ? 'Thất lạc' : 'Báo phiếu'}</button></div>
       </div>`;
   }
 
@@ -1327,60 +1383,91 @@
    */
   function buildTicketContent(r) {
     const p = r.pkg, d = r.d || {}, L = lastLeg(d) || {};
-    const lost = r.type === 'THAT_LAC';
-    const SH = shipOf(r), packIso = p.packTime || p.createdTime, shipIso = SH.time;
+    const lost = r.type === 'THAT_LAC', inc = isIncoming(r), tType = ticketTypeOf(r);
+    const SH = shipOf(r), RV = hubRecv(r), UN = hubUnpack(r), EV = camEvents(r);
+    const packIso = p.packTime || p.createdTime, shipIso = SH.time;
     const days = shipIso ? (hoursSince(shipIso) / 24).toFixed(1) : '—';
     const codes = r.items.map((x) => x.orderCode);
-    const camPack = buildCamUrl(r.hubId, packIso, 'pack', PREF.win);
-    const camShip = buildCamUrl(r.hubId, shipIso, 'ship', PREF.win);
     const deadline = fmtVN(new Date(Date.now() + CFG.TICKET_DEADLINE_H * 3600000).toISOString()).slice(0, 16);
     const out = [];
-    out.push(lost
-      ? `[BÁO THẤT LẠC KIỆN] Kiện ${p.code} đã xuất ${days} ngày nhưng chưa được nhận/rã tại kho đích.`
-      : `[BÁO KIỆN THIẾU ĐƠN – NHẢ MÃ] Kiện ${p.code} đã KẾT THÚC nhưng còn ${codes.length}/${r.totalItems ?? '?'} đơn chưa rã.`);
+    // ----- Tiêu đề -----
+    if (tType === 'kien_that_lac') {
+      out.push(`[BÁO KIỆN THẤT LẠC] Kiện ${p.code} xuất từ kho ${SH.at || p.fromLocationId} lúc ${fmtVN(shipIso)}, đã ${days} ngày vẫn đang luân chuyển, CHƯA ĐẾN kho ${r.hubId}.`);
+    } else if (inc) {
+      out.push(lost
+        ? `[BÁO KIỆN CHƯA RÃ] Kiện ${p.code} đến kho ${r.hubId}${RV.time ? ' (nhận ' + fmtVN(RV.time) + ')' : ''} đã ${days} ngày nhưng còn ${codes.length}/${r.totalItems ?? '?'} đơn chưa rã.`
+        : `[BÁO KIỆN THIẾU ĐƠN – NHẢ MÃ] Kiện ${p.code} nhận tại kho ${r.hubId}${RV.time ? ' lúc ' + fmtVN(RV.time) : ''}, đã KẾT THÚC nhưng còn ${codes.length}/${r.totalItems ?? '?'} đơn chưa rã.`);
+    } else {
+      out.push(lost
+        ? `[BÁO THẤT LẠC KIỆN] Kiện ${p.code} đã xuất ${days} ngày nhưng chưa được nhận/rã tại kho đích.`
+        : `[BÁO KIỆN THIẾU ĐƠN – NHẢ MÃ] Kiện ${p.code} đã KẾT THÚC nhưng còn ${codes.length}/${r.totalItems ?? '?'} đơn chưa rã.`);
+    }
     out.push('');
+    // ----- 1. Thông tin kiện -----
     out.push('1. THÔNG TIN KIỆN');
     out.push(`- Mã kiện: ${p.code} | Trạng thái: ${PKG_STATUS[p.status] || p.status}`);
     out.push(`- Kho gửi: ${p.fromLocationId} - ${p.fromLocationName}`);
     out.push(`- Kho nhận: ${p.toLocationId} - ${p.toLocationName}${p.routeCode ? ' (tuyến ' + p.routeCode + ')' : ''}`);
     out.push(`- Đóng kiện: ${fmtVN(packIso)} - NV ${p.createdById} ${p.createdByName}`);
-    out.push(`- Xuất kiện tại kho ${SH.at || r.hubId}: ${fmtVN(shipIso)}${SH.leg && SH.leg.trip ? ` - chuyến ${SH.leg.trip}${SH.leg.plate ? ' · BKS ' + SH.leg.plate : ''}` : ''}${lost ? ` - đã ${days} ngày, vượt ngưỡng ${PREF.days} ngày` : ''}`);
-    if (p.completedTime) out.push(`- Kết thúc kiện: ${fmtVN(p.completedTime)}${d.unpack ? ' - người rã: ' + d.unpack.by : ''}`);
+    out.push(`- Xuất kiện tại kho ${SH.at || p.fromLocationId}: ${fmtVN(shipIso)}${SH.leg && SH.leg.trip ? ` - chuyến ${SH.leg.trip}${SH.leg.plate ? ' · BKS ' + SH.leg.plate : ''}` : ''}${lost ? ` - đã ${days} ngày, vượt ngưỡng ${PREF.days} ngày` : ''}`);
+    if (inc) {
+      out.push(`- Nhận kiện tại kho ${r.hubId}: ${RV.time ? fmtVN(RV.time) + (RV.leg && RV.leg.trip ? ` - chuyến ${RV.leg.trip}${RV.leg.plate ? ' · BKS ' + RV.leg.plate : ''}` : '') : 'CHƯA NHẬN'}`);
+      out.push(`- Rã kiện: ${UN.time ? fmtVN(UN.time) + (UN.by ? ' - người rã: ' + UN.by : '') : 'CHƯA RÃ'}`);
+    }
+    if (p.completedTime) out.push(`- Kết thúc kiện: ${fmtVN(p.completedTime)}${!inc && d.unpack ? ' - người rã: ' + d.unpack.by : ''}`);
     out.push('');
-    out.push(lost ? '2. CHUYẾN ĐI GHI NHẬN CUỐI CÙNG' : '2. CHUYẾN ĐI GIAO KIỆN TỚI KHO NHẬN');
-    if (L.trip) {
-      out.push(`- Mã chuyến đi: ${L.trip}${L.ptrip && L.ptrip !== L.trip ? ' | Mã chuyến đối tác: ' + L.ptrip : ''}`);
-      out.push(`- Tài xế: ${L.driver || '—'} | SĐT: ${L.phone || '—'} | BKS: ${L.plate || '—'}${L.partner ? ' | Đơn vị VC: ' + L.partner : ''}`);
-      if (L.tripStatus) out.push(`- Trạng thái chuyến: ${TRIP_STATUS[L.tripStatus] || L.tripStatus}${L.departure ? ' | Rời kho: ' + fmtVN(L.departure) : ''}${L.arrival ? ' | Đến kho: ' + fmtVN(L.arrival) : ''}`);
-      out.push(`- Sự kiện cuối: ${actText(L.act)} tại ${L.loc} - ${L.locName} lúc ${fmtVN(L.time)}`);
+    // ----- 2. Chuyến đi -----
+    const recvLeg = inc && RV.leg ? RV.leg : null;
+    out.push(tType === 'kien_that_lac' || lost ? '2. CHUYẾN ĐI GHI NHẬN CUỐI CÙNG' : '2. CHUYẾN ĐI GIAO KIỆN TỚI KHO NHẬN');
+    const T = recvLeg && recvLeg.trip && recvLeg.trip !== L.trip ? recvLeg : L;
+    if (T.trip) {
+      out.push(`- Mã chuyến đi: ${T.trip}${T.ptrip && T.ptrip !== T.trip ? ' | Mã chuyến đối tác: ' + T.ptrip : ''}`);
+      out.push(`- Tài xế: ${T.driver || '—'} | SĐT: ${T.phone || '—'} | BKS: ${T.plate || '—'}${T.partner ? ' | Đơn vị VC: ' + T.partner : ''}`);
+      if (T.tripStatus) out.push(`- Trạng thái chuyến: ${TRIP_STATUS[T.tripStatus] || T.tripStatus}${T.departure ? ' | Rời kho: ' + fmtVN(T.departure) : ''}${T.arrival ? ' | Đến kho: ' + fmtVN(T.arrival) : ''}`);
+      out.push(`- Sự kiện cuối: ${actText(L.act)} tại ${L.loc} - ${L.locName || ''} lúc ${fmtVN(L.time)}`);
       out.push(`- Hành trình kiện: ${routePath(d, p)}`);
     } else {
       out.push(`- ${d.noTrip || 'Chưa có lịch sử chuyến đi trên hệ thống.'}`);
       out.push('- Đề nghị kho liên quan xác nhận phương tiện/người đã vận chuyển kiện.');
     }
     out.push('');
-    out.push(`3. ĐƠN ${lost ? 'TRONG KIỆN (chưa rã)' : 'THIẾU (chưa rã khi kết thúc kiện)'}: ${codes.length}/${r.totalItems ?? '?'} đơn`);
+    // ----- 3. Đơn -----
+    if (tType === 'kien_that_lac') out.push(`3. ĐƠN TRONG KIỆN: ${codes.length}/${r.totalItems ?? '?'} đơn chưa rã`);
+    else out.push(`3. ĐƠN ${lost ? 'TRONG KIỆN (chưa rã)' : 'THIẾU (chưa rã khi kết thúc kiện)'}: ${codes.length}/${r.totalItems ?? '?'} đơn`);
     if (codes.length) out.push(codes.join(', '));
     else if (r.ghost) out.push(`(không có) — Toàn bộ ${r.totalItems} đơn đã được rã nhưng kiện vẫn ở trạng thái "${PKG_STATUS[p.status] || p.status}": kiện treo trạng thái, đề nghị kho nhận xác nhận đã nhận kiện và kết thúc kiện trên hệ thống.`);
     else out.push('(không có)');
     out.push('');
+    // ----- 4. Camera (theo các mốc của chiều kiện) -----
     const bm = getBookmarks(p.code);
-    const win = (iso) => iso ? `${fmtVN(new Date(new Date(iso).getTime() - CFG.CAM_OFFSET_SEC * 1000).toISOString()).slice(11)} → +${PREF.win} phút` : '';
-    if (bm) {
+    const win = (iso) => iso ? `${fmtVN(new Date(new Date(iso).getTime() - CFG.CAM_OFFSET_SEC * 1000).toISOString()).slice(11)} → +${PREF.win} phút` : 'không có thời điểm';
+    const evOk = EV.filter((e) => e.time);
+    if (!evOk.length) {
+      out.push('4. BẰNG CHỨNG CAMERA');
+      out.push(tType === 'kien_that_lac' ? `- Kiện chưa đến kho ${r.hubId}: không có mốc nhận/rã để trích camera. Đề nghị kho gửi ${p.fromLocationId} cung cấp camera xuất kiện.` : '- Không có mốc thời gian để trích camera.');
+    } else if (bm) {
       out.push('4. BẰNG CHỨNG CAMERA (đánh dấu trên Trung tâm Camera GHN, hiệu lực 30 ngày)');
-      out.push(`- Cam ĐÓNG đơn vào kiện (${win(packIso)}):`);
-      out.push(...(bm.pack.length ? bm.pack.map((x) => `  + ${x.label || 'Đánh dấu'}: ${x.url}`) : ['  + chưa tạo được']));
-      out.push(`- Cam XUẤT kiện lên xe (${win(shipIso)}):`);
-      out.push(...(bm.ship.length ? bm.ship.map((x) => `  + ${x.label || 'Đánh dấu'}: ${x.url}`) : [shipIso ? '  + chưa tạo được' : '  + kiện không có thời điểm xuất']));
+      EV.forEach((e) => {
+        out.push(`- Cam ${KINDS[e.kind].toUpperCase()} tại kho ${r.hubId} (${win(e.time)}):`);
+        out.push(...((bm[e.kind] || []).length ? bm[e.kind].map((x) => `  + ${x.label || 'Đánh dấu'}: ${x.url}`) : [e.time ? '  + chưa tạo được' : '  + không có thời điểm']));
+      });
     } else {
       out.push('4. BẰNG CHỨNG CAMERA (link phát lại - cần quyền xem camera kho)');
-      const raw = (kind, iso) => camsOf(r.hubId, kind).map((c) => `  + ${camLabel(r.hubId, c)}: ${buildCamUrl(r.hubId, iso, kind, PREF.win, c) || '—'}`);
-      out.push('- Cam đóng kiện:', ...(raw('pack', packIso).length ? raw('pack', packIso) : ['  + chưa cấu hình']));
-      out.push('- Cam xuất kiện:', ...(raw('ship', shipIso).length ? raw('ship', shipIso) : ['  + chưa cấu hình']));
+      EV.forEach((e) => {
+        const raw = camsOf(r.hubId, e.kind).map((c) => `  + ${camLabel(r.hubId, c)}: ${buildCamUrl(r.hubId, e.time, e.kind, PREF.win, c) || '—'}`);
+        out.push(`- Cam ${KINDS[e.kind].toLowerCase()}:`, ...(raw.length ? raw : ['  + chưa cấu hình']));
+      });
     }
     out.push('');
+    // ----- 5. Đề nghị -----
     out.push('5. ĐỀ NGHỊ');
-    if (lost) {
+    if (tType === 'kien_that_lac') {
+      out.push(`- Đơn vị vận chuyển/tài xế chuyến ${L.trip || '—'} xác nhận vị trí kiện, đã bàn giao cho kho nào, lúc nào.`);
+      out.push(`- Kho gửi ${p.fromLocationId} xác nhận đã xuất kiện, cung cấp camera xuất kiện; kho ${L.loc || '—'} (sự kiện cuối) kiểm tra tồn kho.`);
+    } else if (inc) {
+      out.push(`- Kho ${r.hubId} (kho nhận) đã trích camera NHẬN & RÃ kiện (mục 4) để đối chiếu tình trạng kiện khi nhận và các đơn khi rã.`);
+      out.push(`- Đề nghị kho gửi ${p.fromLocationId} đối chiếu camera đóng kiện, xác nhận các đơn trên đã được cho vào kiện.`);
+    } else if (lost) {
       out.push(`- Đơn vị vận chuyển/tài xế chuyến ${L.trip || '—'} xác nhận vị trí kiện, đã bàn giao cho kho nào, lúc nào.`);
       out.push(`- Kho ${L.loc || p.toLocationId} kiểm tra tồn kho & camera khu nhận/dỡ hàng thời điểm trên.`);
     } else {
@@ -1397,8 +1484,8 @@
     const all = lsGet(BM_STORE_KEY, {}), b = all[code];
     if (!b || Date.now() - b.t >= BM_TTL_MS) return null;
     const arr = (v) => (Array.isArray(v) ? v : v ? [{ label: '', url: v }] : []);
-    const out = { t: b.t, pack: arr(b.pack), ship: arr(b.ship) };
-    return out.pack.length + out.ship.length ? out : null;
+    const out = { t: b.t, pack: arr(b.pack), ship: arr(b.ship), recv: arr(b.recv), unpack: arr(b.unpack) };
+    return KIND_KEYS.some((k) => out[k].length) ? out : null;
   }
   function saveBookmarks(code, links) {
     const all = lsGet(BM_STORE_KEY, {});
@@ -1422,23 +1509,21 @@
       let start = new Date(iso).getTime() - CFG.CAM_OFFSET_SEC * 1000;
       let end = Math.min(start + Math.min(60, PREF.win) * 60000, Date.now() - 10000);
       if (end - start < 30000) start = end - 30000;
-      const what = kind === 'pack' ? 'Đóng kiện' : 'Xuất kiện';
+      const what = KINDS[kind];
       const label = camLabel(r.hubId, cam);
       return {
         kind, label, status: 'pending', hubId: r.hubId, vrId: cam.vrId, cameraId: String(cam.cameraId),
         startIso: new Date(start).toISOString(), endIso: new Date(end).toISOString(),
         title: `[${tag}] ${p.code} - ${what} ${label} ${fmtShort(iso)}`,
         desc: [`Kiện ${p.code} (${PKG_STATUS[p.status] || p.status}) ${p.fromLocationId} → ${p.toLocationId}`,
-          `${what}: ${fmtVN(iso)}${kind === 'ship' && shipOf(r).leg ? ` · Chuyến ${shipOf(r).leg.trip} · BKS ${shipOf(r).leg.plate || '—'}` : ''}`,
+          `${what}: ${fmtVN(iso)}${kind === 'ship' && shipOf(r).leg ? ` · Chuyến ${shipOf(r).leg.trip} · BKS ${shipOf(r).leg.plate || '—'}` : ''}${kind === 'recv' && hubRecv(r).leg ? ` · Chuyến ${hubRecv(r).leg.trip} · BKS ${hubRecv(r).leg.plate || '—'}` : ''}`,
           `Đơn chưa rã (${codes.length}): ${codes.slice(0, 20).join(', ')}${codes.length > 20 ? '…' : ''}`].join('\n'),
       };
     };
-    const items = [
-      ...camsOf(r.hubId, 'pack').map((c) => mk('pack', p.packTime || p.createdTime, c)),
-      ...(shipOf(r).src === 'hub' ? camsOf(r.hubId, 'ship').map((c) => mk('ship', shipOf(r).time, c)) : []),
-    ].filter(Boolean);
-    if (!items.length) { toast('⚠️ Kiện không có thời điểm đóng/xuất để đánh dấu'); return null; }
-    const job = { id: p.code + '-' + Date.now().toString(36), pkg: p.code, items, next,
+    // Rời kho: Đóng + Xuất; Đến kho: Nhận + Rã (1 đánh dấu / camera đã chọn cho loại đó)
+    const items = camEvents(r).flatMap((e) => camsOf(r.hubId, e.kind).map((c) => mk(e.kind, e.time, c))).filter(Boolean);
+    if (!items.length) { toast('⚠️ Không có camera/thời điểm phù hợp để đánh dấu (' + camEvents(r).map((e) => KINDS[e.kind]).join(', ') + ')'); return null; }
+    const job = { id: p.code + '-' + Date.now().toString(36), pkg: p.code, items, next, ticketUrl: ticketUrlOf(r),
       share: (PREF.shareTo || '').split(/[\s,;]+/).filter(Boolean), created: Date.now() };
     saveJob(job);
     const w = window.open(camWatchUrl(items[0]), CAM_NAME_PREFIX + job.id); // mã việc nằm ở tên tab
@@ -1449,11 +1534,11 @@
       const j = loadJob(job.id);
       if (!j || !j.done) { if (Date.now() - job.created > 5 * 60000) clearInterval(iv); return; }
       clearInterval(iv);
-      const links = { pack: [], ship: [] };
+      const links = { pack: [], ship: [], recv: [], unpack: [] };
       j.items.forEach((it) => { if (it.bmId) links[it.kind].push({ label: it.label || '', url: BM_BASE + it.bmId }); });
       saveBookmarks(p.code, links);
       try { localStorage.removeItem(jobKey(job.id)); } catch (e) { /* bỏ qua */ }
-      const n = links.pack.length + links.ship.length;
+      const n = KIND_KEYS.reduce((s2, k) => s2 + links[k].length, 0);
       toast(n ? `✓ Đã tạo ${n}/${j.items.length} đánh dấu cho ${p.code}` : `✕ Không tạo được đánh dấu cho ${p.code}`);
       render(false);
     }, 1000);
@@ -1467,8 +1552,9 @@
     return {
       hubId: r.hubId, pkg: p.code, trip: L.trip || '', ptrip: L.ptrip || '', phone: L.phone || '', plate: L.plate || '',
       orders: r.items.map((x) => x.orderCode), content: buildTicketContent(r),
-      camPack: (bm.pack && bm.pack[0] && bm.pack[0].url) || buildCamUrl(r.hubId, p.packTime || p.createdTime, 'pack', PREF.win),
-      camShip: (bm.ship && bm.ship[0] && bm.ship[0].url) || buildCamUrl(r.hubId, shipOf(r).time, 'ship', PREF.win),
+      ticketType: ticketTypeOf(r),
+      // Link camera cho bảng trên trang phiếu: đánh dấu (nếu có) hoặc link phát lại
+      cams: camEvents(r).map((e) => ({ label: KINDS[e.kind], url: ((bm[e.kind] || [])[0] || {}).url || buildCamUrl(r.hubId, e.time, e.kind, PREF.win) })),
     };
   }
   window.addEventListener('message', (e) => {
@@ -1490,7 +1576,8 @@
    *  - Chưa có => mở tab camera tạo đánh dấu đóng/xuất kiện, xong tab đó tự chuyển sang phiếu.
    */
   function openTicket(r) {
-    const needBm = PREF.autoBm !== false && !getBookmarks(r.pkg.code) && hasCam(r.hubId);
+    const needBm = PREF.autoBm !== false && !getBookmarks(r.pkg.code)
+      && camEvents(r).some((e) => e.time && camsOf(r.hubId, e.kind).length); // có mốc + có cam cho loại đó
     let w;
     if (needBm) {
       const res = startBookmarkJob(r, 'ticket');
@@ -1500,7 +1587,7 @@
     } else {
       // Dự phòng: copy sẵn nội dung để dán tay nếu trang phiếu không tự điền được
       navigator.clipboard.writeText(buildTicketContent(r)).catch(() => {});
-      w = window.open(CFG.TICKET_URL, '_blank');
+      w = window.open(ticketUrlOf(r), '_blank');
       if (!w) return toast('✕ Trình duyệt chặn mở tab — cho phép popup với nhanh.ghn.vn');
       toast('Đang mở phiếu… (nội dung đã copy sẵn để dự phòng)');
     }
@@ -1509,12 +1596,12 @@
   }
 
   /* ---------- Cấu hình camera (popover kính) ---------- */
-  let CAM_EDIT = { pack: [], ship: [] }; // bản nháp khi đang mở popover
+  let CAM_EDIT = { pack: [], ship: [], recv: [], unpack: [] }; // bản nháp khi đang mở popover
   /** Vẽ danh sách chip camera cho ĐÓNG / XUẤT từ danh mục kho + camera đã chọn (kể cả thêm tay) */
   function renderCamLists() {
     const hub = getHubId(), cat = loadCatalog()[hub];
     const vrs = cat ? Object.entries(cat.vrs) : [];
-    ['pack', 'ship'].forEach((kind) => {
+    KIND_KEYS.forEach((kind) => {
       const sel = CAM_EDIT[kind], isOn = (vr, id) => sel.some((c) => c.vrId === vr && String(c.cameraId) === String(id));
       const groups = vrs.map(([vrId, v]) => ({ vrId, name: v.name, cams: [...(v.cams || [])] }));
       sel.forEach((c) => { // camera đã chọn nhưng chưa có trong danh mục (thêm tay)
@@ -1544,7 +1631,7 @@
   }
   function saveCfg() {
     const all = loadCamCfg();
-    all[getHubId()] = { pack: CAM_EDIT.pack.slice(), ship: CAM_EDIT.ship.slice() };
+    all[getHubId()] = { pack: CAM_EDIT.pack.slice(), ship: CAM_EDIT.ship.slice(), recv: CAM_EDIT.recv.slice(), unpack: CAM_EDIT.unpack.slice() };
     saveCamCfg(all);
     PREF.win = Math.max(1, +$('.c-win').value || CFG.CAM_WINDOW_MIN_DEFAULT);
     PREF.shareTo = $('.c-share').value.split(/[\s,;]+/).filter((x) => /^\d{5,9}$/.test(x)).join(', ');
