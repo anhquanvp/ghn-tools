@@ -134,3 +134,4 @@ Userscript thêm mục **Báo cáo › Backlog luân chuyển & quá hạn** tr�
 - COD: đơn giao lấy trên nhanh.ghn.vn; đơn trả và đơn LC giao lấy tại kho lấy COD trên **Tra cứu nội bộ** (bấm nút 🔑 *Cấp quyền Tra cứu nội bộ* trong bảng, khi cài Tampermonkey hỏi quyền `fe-online-gateway.ghn.vn` → cho phép).
 - Mỗi mã chỉ tra 1 lần rồi lưu lịch sử (IndexedDB); icon 🗑 trong bảng để xem dung lượng / dọn lịch sử (tự xoá sau 15/20/30 ngày).
 - Mở SĐT người nhận dùng API chính thức của hệ thống → có ghi log "Xem thông tin người nhận".
+- **🔎 Tra mã (v2.0):** bấm nút *🔎 Tra mã* trong bảng → dán mã đơn (mỗi dòng 1 mã hoặc cách nhau dấu phẩy) → *Tra cứu* (hoặc Ctrl+Enter). Thẻ hiện ở tab **🔎 Tra mã**: NV giao trước đó / NV lấy thành công, người gửi/nhận, COD. Mã đã tra được **lưu lại** (danh sách + dữ liệu) – tra lại không tốn request, mở bảng lần sau vẫn thấy.

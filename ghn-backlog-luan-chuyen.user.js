@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN – Backlog luân chuyển & quá hạn (thẻ NV)
 // @namespace    ghn.tnt.quanpv
-// @version      1.9.4
+// @version      2.0.0
 // @description  Lấy đơn backlog luân chuyển giao/trả từ mốc 36h, tra NVPTTT lấy / giao cuối + thông tin người gửi/nhận + COD (Tra cứu nội bộ), hiển thị thẻ 4x4 / 5x5 có nút copy gửi NV.
 // @author       Phan Văn Quân – Vận hành vùng TNT
 // @updateURL    https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js
@@ -143,6 +143,18 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     CALL_LOG: 'Gọi điện', SMS: 'Nhắn tin', UPLOAD_POD: 'Tải POD', GEN_TOKEN_A5: 'In phiếu', LOST_AT_WAREHOUSE: 'Kiểm kho', S2R: 'Chuyển trả' };
   const ACT_LABEL = {
     RECEIVE_AT_POINT: 'Nhận hàng tại điểm', PICK_SUCCESS: 'Lấy thành công', DELIVER_FAIL: 'Giao thất bại', DELIVER_SUCCESS: 'Giao thành công', RETURN_FAIL: 'Trả thất bại', PICK: 'Lượt lấy', DELIVER: 'Lượt giao', RETURN: 'Lượt trả' };
+  // Đơn tra chủ động (🔎 Tra mã): không thuộc ô backlog nào → không có mốc tồn / tiền phạt.
+  // Phân loại theo luồng OMS: đang chuyển hoàn → như đơn Trả, còn lại → như đơn Giao.
+  Object.assign(TYPE_META, {
+    MANUAL_DELIVER: {
+      group: 'MAN', short: 'Tra mã · giao', color: '#5856d6', party: 'receiver', nvSrc: 'hx-dlv', codSrc: 'nhanh', codFallback: true,
+      nvRole: 'NV giao trước đó', ms: Infinity, penalty: 0, resp: '',
+    },
+    MANUAL_RETURN: {
+      group: 'MAN', short: 'Tra mã · trả', color: '#ff9500', party: 'sender', nvSrc: 'hx-pick', codSrc: 'tcnb',
+      nvRole: 'NV lấy thành công', ms: Infinity, penalty: 0, resp: '',
+    },
+  });
   const OD_MIN_H = 96;  // đơn giao / ưu tiên giao / trả: lấy từ ô 96h trở đi
   const SHIFT_LABEL = { OVERDUE: 'Quá hạn ca', IN_DAY: 'Trong ngày', MORNING: 'Ca sáng' };
 
@@ -324,6 +336,8 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       weight: op.weight || 0,
       products: (op.items || []).map((i) => i.name).filter(Boolean).join(' | '),
       status: op.status || '',
+      action: op.action || '',                                   // DELIVER / RETURN / PICK… → phân loại đơn tra chủ động
+      curHub: String((op.items || [])[0]?.current_warehouse_id || ''), // kho đang giữ đơn
     };
   };
 
@@ -505,7 +519,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   function applyRow(code) {
     const R = HREC.get(code);
     let row = null;
-    DATA.forEach((o, i) => { if (o.orderCode === code) DATA[i] = row = buildRow({ orderCode: o.orderCode, hub: o.hub, type: o.type, duration: o.duration, shift: o.shift }, R); });
+    DATA.forEach((o, i) => { if (o.orderCode === code) DATA[i] = row = { ...buildRow({ orderCode: o.orderCode, hub: o.hub, type: o.type, duration: o.duration, shift: o.shift }, R), manual: o.manual }; });
     if (!row || !root) return;
     const el = [...root.querySelectorAll('.grid .card')].find((c) => c.dataset.oc === code);
     if (el) {
@@ -546,6 +560,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     orders.forEach((x) => { if (!H.has(x.orderCode)) H.set(x.orderCode, { code: x.orderCode }); });
     HREC = H; snapAt = snap.at;
     DATA = orders.map((x) => buildRow(x, H.get(x.orderCode))).sort((a, b) => b.lo - a.lo || a.nvName.localeCompare(b.nvName));
+    DATA = DATA.concat(await manualRowsFromStore());
     return true;
   }
 
@@ -662,6 +677,17 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     const uniq = orders.filter((o) => !seenO.has(o.orderCode + '|' + TYPE_META[o.type].group) && seenO.add(o.orderCode + '|' + TYPE_META[o.type].group));
     orders.length = 0; orders.push(...uniq);
 
+    const rows = await enrich(orders, progress, force);
+    saveSnapshot(orders, Date.now());
+    return rows;
+  }
+
+  /**
+   * Tra chi tiết + ghép thẻ cho 1 danh sách đơn (dùng chung cho backlog và "🔎 Tra mã").
+   * Mã đã có trong lịch sử → dùng lại; chỉ mã mới / thiếu dữ liệu mới gọi API. Kết quả luôn được lưu lịch sử.
+   */
+  async function enrich(orders, progress, force, preH) {
+    const req = await getRequester();
     // 3) Đọc lịch sử: mã đã từng gọi → dùng lại
     const now = Date.now();
     const codes = [...new Set(orders.map((o) => o.orderCode))];
@@ -670,7 +696,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     orders.forEach((o) => { if (!typesOf.has(o.orderCode)) typesOf.set(o.orderCode, new Set()); typesOf.get(o.orderCode).add(o.type); });
     const needs = (c, test) => [...typesOf.get(c)].some((t) => test(TYPE_META[t]));
     progress('Đọc lịch sử mã đơn…');
-    const H = await Hist.getMany(codes).catch(() => new Map());
+    const H = preH || await Hist.getMany(codes).catch(() => new Map());
     const rec = (c) => { let r = H.get(c); if (!r) { r = { code: c, first: now }; H.set(c, r); } return r; };
     codes.forEach(rec);
     if (force) H.forEach((r) => { delete r.oms; delete r.nv; delete r.hx; delete r.trk; delete r.cod; }); // giữ rcv: tránh ghi log xem SĐT lặp lại
@@ -750,9 +776,8 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     // 4d) Ghi lịch sử: cập nhật "seen" cho mọi mã còn tồn (mốc tự xoá), 1 transaction duy nhất
     codes.forEach((c) => { H.get(c).seen = now; });
     await Hist.putMany(codes.map((c) => H.get(c))).catch((e) => console.warn('[LCBL] lưu lịch sử lỗi', e));
-    HREC = H;
+    H.forEach((v, k) => HREC.set(k, v)); // gộp (không thay) → giữ cả bản ghi của mã tra chủ động
     lastStat = st;
-    saveSnapshot(orders, now);
     histMaintain(false).then(() => renderHist()).catch(() => {});
 
     // 5) Ghép dữ liệu từ bản ghi lịch sử
@@ -768,6 +793,70 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   }
   /** Cần tra NV: chưa có; hoặc rỗng do bản cũ lưu lỗi (không có err) → tra ngay; hoặc rỗng có err quá 30 phút */
   const nvNeedsFetch = (R, now) => !R.nv || (!R.nv.id && (!R.nv.err || now - (R.nvAt || 0) > NV_EMPTY_TTL));
+
+  /* ===================== 🔎 TRA MÃ CHỦ ĐỘNG =====================
+   * Người dùng dán mã đơn → tra như đơn backlog (OMS, NV, người nhận, COD, lịch sử đơn) và LƯU LẠI:
+   *  - Dữ liệu từng mã vào lịch sử IndexedDB (tra lại mã cũ → 0 request).
+   *  - Danh sách mã đã tra (localStorage) → mở bảng lần sau vẫn thấy tab "🔎 Tra mã".
+   *  Danh sách tự bỏ mã quá số ngày lưu lịch sử (15/20/30 ngày, cùng thiết lập ở 🗑).
+   */
+  const MAN_KEY = 'lcbl_manual_v1';
+  const MAN_MAX = 3000;
+  const manLoad = () => (safeJSON(localStorage.getItem(MAN_KEY)) || []).filter((x) => x && x.c && Date.now() - x.at < cfg.histDays * DAY);
+  const manSave = (list) => { try { localStorage.setItem(MAN_KEY, JSON.stringify(list.slice(-MAN_MAX))); } catch (e) { /* đầy */ } };
+
+  /** Tách mã đơn từ chuỗi dán vào: mỗi dòng / dấu phẩy / khoảng trắng; bỏ trùng, viết hoa */
+  function parseCodes(text) {
+    return [...new Set(String(text || '').toUpperCase().split(/[\s,;|]+/).map((x) => x.trim()).filter((x) => /^[A-Z0-9_\-]{6,30}$/.test(x)))];
+  }
+
+  /** Phân loại đơn tra chủ động theo luồng OMS */
+  const manType = (oms) => (/RETURN/i.test(oms?.action || '') || /RETURN/i.test(oms?.status || '') ? 'MANUAL_RETURN' : 'MANUAL_DELIVER');
+
+  /**
+   * Tra danh sách mã: OMS trước (để biết luồng giao/trả + kho đang giữ), rồi enrich() như đơn backlog.
+   * Trả về { rows, notFound }.
+   */
+  async function lookupCodes(codes, progress, force) {
+    const req = await getRequester();
+    const now = Date.now();
+    progress(`Đọc lịch sử ${codes.length} mã…`);
+    const H = await Hist.getMany(codes).catch(() => new Map());
+    // OMS: mã chưa có, hoặc bản cũ chưa có trường action (bản < 2.0) → gọi lô 40 mã
+    const need = codes.filter((c) => force || !H.get(c)?.oms || H.get(c).oms.action === undefined);
+    const batches = [];
+    for (let i = 0; i < need.length; i += OMS_BATCH) batches.push(need.slice(i, i + OMS_BATCH));
+    await pool(batches, 4, async (b) => {
+      const r = await req('api/core/oms/get-multi', { orderCodes: b, data: ['operation', 'picking', 'return'] });
+      (r?.data || []).forEach((x) => {
+        const R = H.get(x.orderCode) || { code: x.orderCode, first: now };
+        R.oms = trimOms(x); R.omsAt = now; H.set(x.orderCode, R);
+      });
+    }, (d, t) => progress(`OMS: lô ${d}/${t}`));
+    const notFound = codes.filter((c) => !H.get(c)?.oms);
+    const ok = codes.filter((c) => H.get(c)?.oms);
+    const orders = ok.map((c) => {
+      const oms = H.get(c).oms;
+      return { orderCode: c, hub: oms.curHub || '', type: manType(oms), duration: '', shift: '', manual: true };
+    });
+    const rows = orders.length ? await enrich(orders, progress, false, H) : [];
+    return { rows: rows.map((r) => ({ ...r, manual: true })), notFound };
+  }
+
+  /** Dựng lại thẻ "Tra mã" từ danh sách đã lưu + lịch sử (0 request) */
+  async function manualRowsFromStore() {
+    const list = manLoad();
+    if (!list.length) return [];
+    const H = await Hist.getMany(list.map((x) => x.c)).catch(() => new Map());
+    const rows = [];
+    list.slice().reverse().forEach((x) => { // mã tra gần nhất lên đầu
+      const R = H.get(x.c);
+      if (!R?.oms) return;
+      HREC.set(x.c, R);
+      rows.push({ ...buildRow({ orderCode: x.c, hub: R.oms.curHub || '', type: manType(R.oms), duration: '', shift: '' }, R), manual: true });
+    });
+    return rows;
+  }
 
   /** Dựng 1 dòng hiển thị từ thông tin ô backlog + bản ghi lịch sử */
   function buildRow(o, R) {
@@ -913,17 +1002,19 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       ? `ĐÃ QUA mốc H${m.ms} – lên phiếu, phạt ${money(m.penalty)}/đơn`
       : `Sắp chạm mốc H${m.ms} – xử lý ngay để tránh phạt ${money(m.penalty)}`;
     const minH = m.group === 'LC' ? cfg.minH : OD_MIN_H;
+    const isMan = m.group === 'MAN';
     return [
-      `🚚 [${m.short} ≥${minH}h${o.shift ? ' · ' + (SHIFT_LABEL[o.shift] || o.shift) : ''}] ${o.orderCode}`,
-      `⏱ Tồn: ${durLabel(o.duration)} · ${state}`,
+      isMan ? `🔎 [${m.short}] ${o.orderCode}` : `🚚 [${m.short} ≥${minH}h${o.shift ? ' · ' + (SHIFT_LABEL[o.shift] || o.shift) : ''}] ${o.orderCode}`,
+      isMan ? `📌 Trạng thái: ${o.status || '—'}` : `⏱ Tồn: ${durLabel(o.duration)} · ${state}`,
       `👤 ${o.partyLabel}: ${o.partyName || '—'} – ${o.partyPhone || '—'}`,
       `📍 ${m.party === 'receiver' ? 'Giao tới: ' : ''}${o.partyAddr || '—'}`,
       m.showRet && (o.retName || o.retAddr) ? `↩ Trả về: ${o.retName || '—'} – ${o.retPhone || '—'} · ${o.retAddr || '—'}` : '',
       `📦 ${o.products || '—'}${o.type !== 'TRANSPORT_DELIVERY' && o.weight ? ` · ${kg(o.weight)}` : ''}`,
-      o.cod ? `💰 COD: ${money(o.cod)} · Phạt: ${money(o.penalty)} · Phạt + COD: ${money(o.total)}` : `💰 Phạt: ${money(o.penalty)}`,
+      isMan ? (o.cod ? `💰 COD: ${money(o.cod)}` : '')
+        : o.cod ? `💰 COD: ${money(o.cod)} · Phạt: ${money(o.penalty)} · Phạt + COD: ${money(o.total)}` : `💰 Phạt: ${money(o.penalty)}`,
       `🧑‍🔧 ${o.nvRole}: ${nvText(o)}${o.nvId && o.nvName ? ` (${o.nvId})` : ''}`,
       o.topNv && o.topNv.id !== o.nvId ? `📌 NVPTTT thao tác nhiều nhất: ${o.topNv.name} (${o.topNv.id}) – ${o.topNv.n} thao tác` : '',
-      m.group === 'LC' ? `👉 Đề nghị xử lý luân chuyển & phản hồi trong ca.` : `👉 Đề nghị xử lý ${m.party === 'sender' ? 'trả hàng' : 'giao hàng'} & phản hồi trong ca.`,
+      isMan ? '' : m.group === 'LC' ? `👉 Đề nghị xử lý luân chuyển & phản hồi trong ca.` : `👉 Đề nghị xử lý ${m.party === 'sender' ? 'trả hàng' : 'giao hàng'} & phản hồi trong ca.`,
     ].filter(Boolean).join('\n');
   }
 
@@ -1043,6 +1134,11 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   @keyframes lcblPop{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
   #lcbl .cb{scrollbar-width:thin}
   @media (prefers-reduced-motion:reduce){#lcbl *{animation:none!important;transition:none!important}}
+  #lcbl .manpop{display:none;position:absolute;top:66px;right:70px;width:440px;max-width:calc(100% - 36px);z-index:10;padding:12px 14px;flex-direction:column;gap:8px}
+  #lcbl .manpop.on{display:flex;animation:lcblPop .2s cubic-bezier(.2,.8,.2,1) both}
+  #lcbl .manpop textarea{min-height:140px;border-radius:12px;border:1px solid rgba(0,0,0,.1);background:rgba(255,255,255,.8);padding:8px 10px;font:13px/1.5 ui-monospace,Menlo,monospace;resize:vertical;outline:none}
+  #lcbl .manpop textarea:focus{border-color:#0a84ff;box-shadow:0 0 0 3px rgba(10,132,255,.18)}
+  #lcbl .manrow{display:flex;align-items:center;gap:8px} #lcbl .manrow .mut{margin-right:auto;font-size:12px}
   #lcbl .x{margin-left:auto;width:32px;padding:0;font-size:16px}
   #lcbl .stats{display:flex;gap:8px;flex-wrap:wrap}
   #lcbl .stat{padding:8px 14px;min-width:110px}
@@ -1102,6 +1198,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
           <div class="seg" data-seg="type">
             <button data-v="ALL">Tất cả</button><button data-v="TRANSPORT_DELIVERY">LC giao</button><button data-v="TRANSPORT_RETURN">LC trả</button>
             <button data-v="DELIVER">Giao ≥96h</button><button data-v="DELIVER_PRIORITY">ƯT giao</button><button data-v="RETURN">Trả ≥96h</button>
+            <button data-v="MAN" class="segman">🔎 Tra mã</button>
           </div>
           <input data-k="q" placeholder="🔍 Mã đơn / tên / SĐT" style="width:170px">
           <select data-k="nv"><option value="">Tất cả NV</option></select>
@@ -1110,10 +1207,21 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
           <button class="btn" data-a="retrycod" title="Gọi lại COD lỗi (nhanh.ghn.vn) và Tra cứu nội bộ đang chờ">↻ Thử lại lỗi</button>
           <button class="btn" data-a="copynv" title="Copy danh sách đang lọc, gom theo NV">📋 Copy theo NV</button>
           <button class="btn" data-a="csv">⬇ CSV</button>
+          <button class="btn" data-a="man" title="Dán mã đơn để tra chủ động – dữ liệu được lưu lại">🔎 Tra mã</button>
           <button class="btn ico" data-a="trash" title="Lịch sử mã đơn & dọn dẹp">🗑<i class="dot"></i></button>
           <button class="btn x" data-a="close" title="Đóng (Esc)">✕</button>
         </div>
         <div class="glass histpop"><div class="hist"></div></div>
+        <div class="glass manpop">
+          <b>🔎 Tra mã đơn chủ động</b>
+          <textarea data-man placeholder="Dán mã đơn: mỗi dòng 1 mã, hoặc cách nhau bởi dấu phẩy / khoảng trắng&#10;VD: GRQGLCXW, GYEDW4W4&#10;VNGH80354341819"></textarea>
+          <div class="manrow">
+            <span class="mut" data-mancount></span>
+            <button class="btn sm" data-a="manclear" title="Xoá danh sách mã đã tra (dữ liệu từng mã vẫn còn trong lịch sử)">Xoá danh sách</button>
+            <button class="btn pri sm" data-a="mango">Tra cứu</button>
+          </div>
+          <div class="mut" style="font-size:11px">Mã đã tra trước đó lấy từ lịch sử (0 request). Danh sách & dữ liệu được lưu theo thời hạn ở 🗑 – xem lại ở tab 🔎 Tra mã.</div>
+        </div>
         <div class="stats"></div>
         <div class="msg"></div>
         <div class="grid"></div>
@@ -1139,6 +1247,9 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       const b = e.target.closest('button'); if (!b) return;
       const k = seg.dataset.seg; cfg[k] = k === 'grid' ? +b.dataset.v : b.dataset.v; saveCfg(); page = 0; render();
     }));
+    root.querySelector('[data-man]').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); manualLookup(e.target.value); }
+    });
     root.addEventListener('change', async (e) => {
       if (!e.target.matches('[data-hd]')) return;
       cfg.histDays = +e.target.value; saveCfg();
@@ -1148,7 +1259,16 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       const pop = root.querySelector('.histpop');
       if (pop.classList.contains('on') && !e.target.closest('.histpop') && !e.target.closest('[data-a="trash"]')) pop.classList.remove('on');
       const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
-      if (a === 'trash') { pop.classList.toggle('on'); if (pop.classList.contains('on')) { histMaintain(false).then(renderHist).catch(() => {}); } return; }
+      const mp = root.querySelector('.manpop');
+      if (mp.classList.contains('on') && !e.target.closest('.manpop') && !e.target.closest('[data-a="man"]')) mp.classList.remove('on');
+      if (a === 'man') { mp.classList.toggle('on'); pop.classList.remove('on'); renderManCount(); if (mp.classList.contains('on')) mp.querySelector('textarea').focus(); return; }
+      if (a === 'mango') { manualLookup(mp.querySelector('textarea').value); return; }
+      if (a === 'manclear') {
+        const b = e.target.closest('[data-a]');
+        if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Bấm lần nữa để xoá'; setTimeout(() => { delete b.dataset.arm; b.textContent = 'Xoá danh sách'; }, 3000); return; }
+        manSave([]); DATA = DATA.filter((o) => !o.manual); renderManCount(); render(); toast('Đã xoá danh sách mã đã tra (lịch sử dữ liệu vẫn giữ)'); return;
+      }
+      if (a === 'trash') { mp.classList.remove('on'); pop.classList.toggle('on'); if (pop.classList.contains('on')) { histMaintain(false).then(renderHist).catch(() => {}); } return; }
       if (a === 'close') { root.classList.remove('on'); syncMenuActive(); }
       if (a === 'grant') grantTCNB();
       if (a === 'retrycod') retryCOD();
@@ -1260,7 +1380,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   function filtered() {
     const q = cfg.q.trim().toLowerCase();
     return DATA.filter((o) =>
-      (cfg.type === 'ALL' || o.type === cfg.type) &&
+      (cfg.type === 'MAN' ? o.manual : !o.manual && (cfg.type === 'ALL' || o.type === cfg.type)) &&
       (!cfg.nv || o.nvId === cfg.nv || (cfg.nv === '__none' && !o.nvId)) &&
       (!q || [o.orderCode, o.partyName, o.partyPhone, o.partyAddr, o.nvName, o.nvId].join(' ').toLowerCase().includes(q)));
   }
@@ -1273,7 +1393,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     const tile = (t) => cnt(t) ? `<div class="glass stat"><b style="color:${TYPE_META[t].color}">${cnt(t)}</b><span>${TYPE_META[t].short}</span></div>` : '';
     root.querySelector('.stats').innerHTML = `
       <div class="glass stat"><b>${list.length}</b><span>Tổng đơn</span></div>
-      ${tile('TRANSPORT_DELIVERY')}${tile('TRANSPORT_RETURN')}${tile('DELIVER')}${tile('DELIVER_PRIORITY')}${tile('RETURN')}
+      ${tile('TRANSPORT_DELIVERY')}${tile('TRANSPORT_RETURN')}${tile('DELIVER')}${tile('DELIVER_PRIORITY')}${tile('RETURN')}${tile('MANUAL_DELIVER')}${tile('MANUAL_RETURN')}
       <div class="glass stat red"><b>${od}</b><span>Đã qua mốc</span></div>
       <div class="glass stat red"><b>${money(list.reduce((s, o) => s + o.penalty, 0))}</b><span>Phạt ước tính</span></div>
       <div class="glass stat blue"><b>${money(list.reduce((s, o) => s + o.cod, 0))}</b><span>Tổng COD</span></div>
@@ -1295,7 +1415,8 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
 
   function cardHTML(o, i = 0) {
     const m = TYPE_META[o.type];
-    const ageTag = (o.overdue ? `<span class="tag r">${durLabel(o.duration)} · quá H${m.ms}</span>` : `<span class="tag y">${durLabel(o.duration)}</span>`)
+    const ageTag = !o.duration ? `<span class="tag s">${esc(o.status || 'Tra mã')}</span>`
+      : (o.overdue ? `<span class="tag r">${durLabel(o.duration)} · quá H${m.ms}</span>` : `<span class="tag y">${durLabel(o.duration)}</span>`)
       + (o.shift ? `<span class="tag s">${esc(SHIFT_LABEL[o.shift] || o.shift)}</span>` : '');
     return `<div class="glass card ${o.overdue ? 'od' : ''}" style="--c:${m.color};--i:${i}" data-oc="${esc(o.orderCode)}">
       <div class="ch"><span class="code">${esc(o.orderCode)}</span><span class="tag">${m.short}</span>${ageTag}
@@ -1355,7 +1476,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     const t0 = Date.now();
     try {
       codQ.reset();
-      DATA = await loadData((t) => { msg.textContent = t; }, force);
+      DATA = (await loadData((t) => { msg.textContent = t; }, force)).concat(await manualRowsFromStore());
       page = 0; renderNVSelect(); render();
       codQ.enqueue(DATA.map((o) => o.orderCode)); // COD chạy nền, không chặn bảng
       msg.textContent = `Cập nhật ${new Date().toLocaleTimeString('vi-VN')} · ${DATA.length} đơn · ${((Date.now() - t0) / 1000).toFixed(1)}s`
@@ -1382,8 +1503,43 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     else if (!bad.length) toast('Tất cả đơn đã có COD');
   }
 
+  /** Bấm "Tra cứu": tra các mã dán vào, lưu danh sách, chuyển sang tab 🔎 Tra mã */
+  async function manualLookup(text) {
+    const codes = parseCodes(text);
+    if (!codes.length) { toast('Chưa có mã đơn hợp lệ'); return; }
+    if (busy) { toast('Đang tải dữ liệu, thử lại sau giây lát'); return; }
+    busy = true;
+    const msg = root.querySelector('.msg');
+    const t0 = Date.now();
+    try {
+      const { rows, notFound } = await lookupCodes(codes, (t) => { msg.textContent = '🔎 ' + t; });
+      // Lưu danh sách: mã tra lại được đưa lên đầu (cập nhật thời điểm)
+      const set = new Set(rows.map((r) => r.orderCode));
+      manSave(manLoad().filter((x) => !set.has(x.c)).concat([...set].map((c) => ({ c, at: Date.now() }))));
+      DATA = DATA.filter((o) => !(o.manual && set.has(o.orderCode))).concat(rows);
+      // Thẻ mới tra lên đầu tab
+      DATA.sort((a, b) => (b.manual && set.has(b.orderCode) ? 1 : 0) - (a.manual && set.has(a.orderCode) ? 1 : 0));
+      cfg.type = 'MAN'; cfg.nv = ''; saveCfg(); page = 0;
+      renderNVSelect(); render(); renderManCount();
+      codQ.enqueue([...set]); // COD đơn trả / địa chỉ giao từ Tra cứu nội bộ (nếu cần) chạy nền
+      root.querySelector('.manpop').classList.remove('on');
+      msg.textContent = `🔎 Tra ${rows.length}/${codes.length} mã · ${((Date.now() - t0) / 1000).toFixed(1)}s`
+        + (notFound.length ? ` · Không tìm thấy: ${notFound.slice(0, 10).join(', ')}${notFound.length > 10 ? '…' : ''}` : '');
+      if (notFound.length) toast(`${notFound.length} mã không tìm thấy`);
+    } catch (e) {
+      msg.innerHTML = `<span class="warn">Lỗi tra mã: ${esc(e.message || e)}</span>`;
+    } finally { busy = false; }
+  }
+
+  function renderManCount() {
+    if (!root) return;
+    const n = manLoad().length;
+    const el = root.querySelector('[data-mancount]'); if (el) el.textContent = n ? `Đã lưu ${n} mã đã tra` : 'Chưa có mã đã tra';
+    const sb = root.querySelector('.segman'); if (sb) sb.textContent = `🔎 Tra mã${n ? ` (${n})` : ''}`;
+  }
+
   function openPanel() {
-    buildUI(); root.classList.add('on'); syncMenuActive(); render();
+    buildUI(); root.classList.add('on'); syncMenuActive(); render(); renderManCount();
     if (!histInfo) histMaintain(false).then(renderHist).catch(() => {});
     if (!DATA.length && !busy) {
       busy = true;
