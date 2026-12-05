@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN – Backlog luân chuyển & quá hạn (thẻ NV)
 // @namespace    ghn.tnt.quanpv
-// @version      2.1.0
+// @version      2.1.1
 // @description  Lấy đơn backlog luân chuyển giao/trả từ mốc 36h, tra NVPTTT lấy / giao cuối + thông tin người gửi/nhận + COD (Tra cứu nội bộ), hiển thị thẻ 4x4 / 5x5 có nút copy gửi NV.
 // @author       Phan Văn Quân – Vận hành vùng TNT
 // @updateURL    https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js
@@ -149,11 +149,19 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   // Phân loại theo luồng OMS: đang chuyển hoàn → như đơn Trả, còn lại → như đơn Giao.
   Object.assign(TYPE_META, {
     MANUAL_DELIVER: {
-      group: 'MAN', short: 'Tra mã · giao', color: '#5856d6', party: 'receiver', nvSrc: 'hx-dlv', codSrc: 'nhanh', codFallback: true,
+      group: 'MAN', short: 'Tra mã · tại kho giao', color: '#5856d6', party: 'receiver', nvSrc: 'hx-dlv', codSrc: 'nhanh', codFallback: true,
       nvRole: 'NV giao trước đó', ms: Infinity, penalty: 0, resp: '',
     },
+    MANUAL_TRANSPORT_DELIVERY: { // chiều giao, chưa tới kho giao → như LC giao
+      group: 'MAN', short: 'Tra mã · LC giao', color: '#0a84ff', party: 'sender', nvSrc: 'dinfo', expected: 'PICK', codSrc: 'nhanh', codFallback: true,
+      nvRole: 'NV lấy thành công', ms: Infinity, penalty: 0, resp: '',
+    },
+    MANUAL_TRANSPORT_RETURN: { // chiều trả, chưa về kho trả → như LC trả
+      group: 'MAN', short: 'Tra mã · LC trả', color: '#ff6a00', party: 'receiver', nvSrc: 'dinfo', expected: 'DELIVER', showRet: true, codSrc: 'tcnb',
+      nvRole: 'NV giao cuối', ms: Infinity, penalty: 0, resp: '',
+    },
     MANUAL_RETURN: {
-      group: 'MAN', short: 'Tra mã · trả', color: '#ff9500', party: 'sender', nvSrc: 'hx-pick', codSrc: 'tcnb',
+      group: 'MAN', short: 'Tra mã · tại kho trả', color: '#ff9500', party: 'sender', nvSrc: 'hx-pick', codSrc: 'tcnb',
       nvRole: 'NV lấy thành công', ms: Infinity, penalty: 0, resp: '',
     },
   });
@@ -864,7 +872,23 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   }
 
   /** Phân loại đơn tra chủ động theo luồng OMS */
-  const manType = (oms) => (/RETURN/i.test(oms?.action || '') || /RETURN/i.test(oms?.status || '') ? 'MANUAL_RETURN' : 'MANUAL_DELIVER');
+  /*
+   * Phân loại đơn tra chủ động (theo common-info: kho hiện tại / kho giao / kho trả + chiều đi của OMS):
+   *   chiều TRẢ : đang ở kho trả  → "tại kho trả" (người gửi + NV lấy thành công)
+   *               chưa về kho trả → "LC trả"      (người nhận + Trả về + NV giao cuối)
+   *   chiều GIAO: đang ở kho giao → "tại kho giao" (người nhận + NV giao trước đó)
+   *               chưa tới kho giao → "LC giao"   (người gửi + NV lấy thành công)
+   *   VD 05/12: 8 mã action RETURN, status STORING, đang ở kho giao 22796000 → LC trả (bản 2.1 xếp nhầm "trả tại kho trả")
+   */
+  const isReturnFlow = (oms) => /RETURN/i.test(oms?.action || '') || /RETURN/i.test(oms?.status || '');
+  function manType(R) {
+    const ret = isReturnFlow(R.oms);
+    const ci = R.ci;
+    const cur = ci?.cur || R.oms?.curHub || '';
+    if (ret) return ci && cur && ci.ret && cur === ci.ret ? 'MANUAL_RETURN' : 'MANUAL_TRANSPORT_RETURN';
+    return ci && cur && ci.dlv && cur === ci.dlv ? 'MANUAL_DELIVER' : 'MANUAL_TRANSPORT_DELIVERY';
+  }
+  const manHub = (R) => R.ci?.cur || R.oms?.curHub || '';
 
   /**
    * Tra danh sách mã: OMS trước (để biết luồng giao/trả + kho đang giữ), rồi enrich() như đơn backlog.
@@ -888,10 +912,14 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     }, (d, t) => progress(`OMS: lô ${d}/${t}`));
     const notFound = codes.filter((c) => !H.get(c)?.oms);
     const ok = codes.filter((c) => H.get(c)?.oms);
-    const orders = ok.map((c) => {
-      const oms = H.get(c).oms;
-      return { orderCode: c, hub: oms.curHub || '', type: manType(oms), duration: '', shift: '', manual: true };
-    });
+    // common-info: kho hiện tại / lấy / giao / trả → phân loại đúng LC giao / LC trả / tại kho giao / tại kho trả
+    const needCi = ok.filter((c) => force || !H.get(c).ci);
+    await pool(needCi, CONCURRENCY, async (c) => {
+      const r = await req('api/lastmile/v2/order/search/common-info', { order_code: c });
+      const d = r?.data;
+      if (d) Object.assign(H.get(c), { ci: { cur: String(d.currentId || ''), pick: String(d.pickId || ''), dlv: String(d.deliverId || ''), ret: String(d.returnId || '') }, ciAt: now });
+    }, (d, t) => progress(`Kho giao / kho trả: ${d}/${t}`));
+    const orders = ok.map((c) => ({ orderCode: c, hub: manHub(H.get(c)), type: manType(H.get(c)), duration: '', shift: '', manual: true }));
     const rows = orders.length ? await enrich(orders, progress, false, H) : [];
     return { rows: rows.map((r) => ({ ...r, manual: true })), notFound };
   }
@@ -906,9 +934,42 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       const R = H.get(x.c);
       if (!R?.oms) return;
       HREC.set(x.c, R);
-      rows.push({ ...buildRow({ orderCode: x.c, hub: R.oms.curHub || '', type: manType(R.oms), duration: '', shift: '' }, R), manual: true });
+      rows.push({ ...buildRow({ orderCode: x.c, hub: manHub(R), type: manType(R), duration: '', shift: '' }, R), manual: true });
+      if (!R.ci) manStale.add(x.c); // tra bằng bản < 2.1.1: chưa có kho giao/trả → bổ sung ngầm
     });
+    if (manStale.size) setTimeout(fixManualStale, 300);
     return rows;
+  }
+  const manStale = new Set();
+  /** Bổ sung kho giao/trả + NV cho mã tra bằng bản cũ (mỗi mã 1 lần), rồi vẽ lại thẻ */
+  async function fixManualStale() {
+    if (busy || !manStale.size) { if (manStale.size) setTimeout(fixManualStale, 2000); return; }
+    const codes = [...manStale]; manStale.clear();
+    busy = true;
+    try {
+      const { rows } = await lookupCodes(codes, () => {});
+      const set = new Set(rows.map((r) => r.orderCode));
+      DATA = DATA.filter((o) => !(o.manual && set.has(o.orderCode))).concat(rows);
+      renderNVSelect(); render();
+      codQ.enqueue([...set]);
+    } catch (e) { /* lần mở sau thử lại */ } finally { busy = false; }
+  }
+
+  /** Trạng thái vận hành tiếng Việt (ghép chiều giao/trả như popup hệ thống: "Lưu kho trả", "Lưu kho giao"…) */
+  const STATUS_VI = {
+    READY_TO_PICK: 'Chờ lấy', PICKING: 'Đang lấy', PICKED: 'Đã lấy', CANCEL: 'Đã huỷ', MONEY_COLLECT_PICKING: 'Đang lấy',
+    TRANSPORTING: 'Đang luân chuyển', SORTING: 'Đang phân loại', DELIVERING: 'Đang giao', MONEY_COLLECT_DELIVERING: 'Đang giao',
+    DELIVERED: 'Giao thành công', DELIVERY_FAIL: 'Giao thất bại', WAITING_TO_RETURN: 'Chờ chuyển hoàn', RETURN: 'Trả hàng',
+    RETURN_TRANSPORTING: 'Đang luân chuyển trả', RETURN_SORTING: 'Đang phân loại trả', RETURNING: 'Đang trả', RETURN_FAIL: 'Trả thất bại',
+    RETURNED: 'Đã trả', EXCEPTION: 'Ngoại lệ', DAMAGE: 'Hư hỏng', LOST: 'Thất lạc',
+  };
+  function statusVi(oms, retHint) {
+    const st = String(oms?.status || '').toUpperCase();
+    if (!st) return '';
+    const dir = (retHint || isReturnFlow(oms)) ? 'trả' : /PICK/i.test(oms?.action || '') ? 'lấy' : 'giao';
+    if (st === 'STORING') return `Lưu kho ${dir}`;
+    if (st === 'TRANSPORTING') return `Đang luân chuyển ${dir}`;
+    return STATUS_VI[st] || st;
   }
 
   /** Dựng 1 dòng hiển thị từ thông tin ô backlog + bản ghi lịch sử */
@@ -972,7 +1033,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       retAddr: m.showRet ? oms.ret.addr || '' : '',
       weight: oms.weight || 0,
       products: oms.products || '',
-      status: oms.status || '',
+      status: statusVi(oms, /RETURN/.test(o.type)),
       nvId: nv.id || '',
       nvName: nv.name || '',
       nvPhone: nv.phone || '',
