@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GHN – Backlog luân chuyển & quá hạn (thẻ NV)
 // @namespace    ghn.tnt.quanpv
-// @version      2.1.1
+// @version      2.1.2
 // @description  Lấy đơn backlog luân chuyển giao/trả từ mốc 36h, tra NVPTTT lấy / giao cuối + thông tin người gửi/nhận + COD (Tra cứu nội bộ), hiển thị thẻ 4x4 / 5x5 có nút copy gửi NV.
 // @author       Phan Văn Quân – Vận hành vùng TNT
 // @updateURL    https://raw.githubusercontent.com/anhquanvp/ghn-tools/main/ghn-backlog-luan-chuyen.user.js
@@ -342,6 +342,8 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     const op = x.operation || {};
     return {
       sender: trimParty(x.picking),   // OMS picking: người gửi / điểm lấy (địa chỉ đầy đủ)
+      // OMS delivery: số nhà/đường bị che "***" → chỉ giữ phường / quận / tỉnh của người nhận (hiện tạm khi chưa có TCNB)
+      dlvArea: [x.delivery?.wardName, x.delivery?.districtName, x.delivery?.cityName].filter((v) => v && !/\*/.test(v)).join(', '),
       ret: trimParty(x.return),       // OMS return : điểm trả hàng hoàn (địa chỉ đầy đủ)
       weight: op.weight || 0,
       products: (op.items || []).map((i) => i.name).filter(Boolean).join(' | '),
@@ -583,7 +585,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     const now = Date.now();
     const m = TYPE_META[o.type];
     const [oms, nv] = await Promise.all([
-      req('api/core/oms/get-multi', { orderCodes: [code], data: ['operation', 'picking', 'return'] }),
+      req('api/core/oms/get-multi', { orderCodes: [code], data: ['operation', 'picking', 'return', 'delivery'] }),
       m.nvSrc === 'dinfo'
         ? req('api/lastmile/delivery/get-delivery-info', { orderCode: code })
         : req('api/lastmile/history/get-order-history', { orderCode: code, paging: { offset: 0, limit: 1000 } }),
@@ -717,7 +719,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     const omsBatches = [];
     for (let i = 0; i < needOms.length; i += OMS_BATCH) omsBatches.push(needOms.slice(i, i + OMS_BATCH));
     const taskOms = pool(omsBatches, 4, async (batch) => {
-      const r = await req('api/core/oms/get-multi', { orderCodes: batch, data: ['operation', 'picking', 'return'] });
+      const r = await req('api/core/oms/get-multi', { orderCodes: batch, data: ['operation', 'picking', 'return', 'delivery'] });
       (r?.data || []).forEach((x) => { const R = rec(x.orderCode); R.oms = trimOms(x); R.omsAt = now; });
       st.oms += batch.length;
     }, (d, t) => progress(`OMS (mã mới): lô ${d}/${t}`));
@@ -904,7 +906,7 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     const batches = [];
     for (let i = 0; i < need.length; i += OMS_BATCH) batches.push(need.slice(i, i + OMS_BATCH));
     await pool(batches, 4, async (b) => {
-      const r = await req('api/core/oms/get-multi', { orderCodes: b, data: ['operation', 'picking', 'return'] });
+      const r = await req('api/core/oms/get-multi', { orderCodes: b, data: ['operation', 'picking', 'return', 'delivery'] });
       (r?.data || []).forEach((x) => {
         const R = H.get(x.orderCode) || { code: x.orderCode, first: now };
         R.oms = trimOms(x); R.omsAt = now; H.set(x.orderCode, R);
@@ -990,8 +992,15 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
         codRec = tcnbCod; codWaitT = !trk;
       } else codRec = { amt: R.cod.amt, via: 'nhanh' };
     }
-    // Bên liên hệ: người gửi (OMS picking) hoặc người nhận (receiver-info + to_address – to_area)
-    const party = m.party === 'sender' ? oms.sender : { name: rcv.name, phone: rcv.phone, addr: trk ? trk.toAddr : '' };
+    // Địa chỉ người nhận: đầy đủ từ Tra cứu nội bộ (to_address – to_area); chưa có → tạm phường/quận/tỉnh từ OMS
+    const retFlow = /RETURN/.test(o.type);
+    const rcvFull = trk?.toAddr || '';
+    const rcvAddr = rcvFull || oms.dlvArea || '';
+    const rcvPartial = !rcvFull && !!oms.dlvArea;
+    // Đơn chiều trả: luôn cần địa chỉ người nhận để NV giao cuối biết đơn thiếu ở điểm nào
+    if (retFlow) R._needAddr = true;
+    // Bên liên hệ: người gửi (OMS picking) hoặc người nhận (receiver-info + địa chỉ người nhận)
+    const party = m.party === 'sender' ? oms.sender : { name: rcv.name, phone: rcv.phone, addr: rcvAddr };
     // NV chịu trách nhiệm theo nguồn của từng loại đơn
     let nv = {};
     let nvRole = m.nvRole, nvMissing = false;
@@ -1028,6 +1037,9 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       partyName: party.name || '',
       partyPhone: party.phone || '',
       partyAddr: party.addr || '',
+      retFlow,
+      rcvName: rcv.name || '', rcvPhone: rcv.phone || '',
+      rcvAddr, rcvPartial,
       retName: m.showRet ? oms.ret.name || '' : '',
       retPhone: m.showRet ? oms.ret.phone || '' : '',
       retAddr: m.showRet ? oms.ret.addr || '' : '',
@@ -1121,7 +1133,10 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
       isMan ? `🔎 [${m.short}] ${o.orderCode}` : `🚚 [${m.short} ≥${minH}h${o.shift ? ' · ' + (SHIFT_LABEL[o.shift] || o.shift) : ''}] ${o.orderCode}`,
       isMan ? `📌 Trạng thái: ${o.status || '—'}` : `⏱ Tồn: ${durLabel(o.duration)} · ${state}`,
       `👤 ${o.partyLabel}: ${o.partyName || '—'} – ${o.partyPhone || '—'}`,
-      `📍 ${m.party === 'receiver' ? 'Giao tới: ' : ''}${o.partyAddr || '—'}`,
+      m.party === 'receiver'
+        ? `📍 ${o.retFlow ? 'Địa chỉ người nhận (nơi giao cuối)' : 'Giao tới'}: ${o.rcvAddr || '—'}`
+        : `📍 ${o.partyAddr || '—'}`,
+      o.retFlow && m.party === 'sender' ? `📍 Địa chỉ người nhận (nơi giao cuối): ${o.rcvName ? o.rcvName + ' – ' + (o.rcvPhone || '—') + ' · ' : ''}${o.rcvAddr || '—'}` : '',
       m.showRet && (o.retName || o.retAddr) ? `↩ Trả về: ${o.retName || '—'} – ${o.retPhone || '—'} · ${o.retAddr || '—'}` : '',
       `📦 ${o.products || '—'}${o.type !== 'TRANSPORT_DELIVERY' && o.weight ? ` · ${kg(o.weight)}` : ''}`,
       isMan ? (o.cod ? `💰 COD: ${money(o.cod)}` : '')
@@ -1149,9 +1164,9 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
   }
 
   function exportCSV(list) {
-    const head = ['Mã đơn', 'Kho', 'Loại', 'Ca ưu tiên', 'Tồn', 'Quá H48', 'NV', 'Mã NV', 'SĐT NV', 'Vai trò NV', 'Đối tác', 'Tên', 'SĐT', 'Địa chỉ', 'Trả về – tên', 'Trả về – SĐT', 'Trả về – địa chỉ', 'Sản phẩm', 'Cân nặng (kg)', 'COD', 'Phạt', 'Phạt + COD'];
+    const head = ['Mã đơn', 'Kho', 'Loại', 'Ca ưu tiên', 'Tồn', 'Quá H48', 'NV', 'Mã NV', 'SĐT NV', 'Vai trò NV', 'Đối tác', 'Tên', 'SĐT', 'Địa chỉ', 'Địa chỉ người nhận', 'Trả về – tên', 'Trả về – SĐT', 'Trả về – địa chỉ', 'Sản phẩm', 'Cân nặng (kg)', 'COD', 'Phạt', 'Phạt + COD'];
     const rows = list.map((o) => [o.orderCode, o.hub, TYPE_META[o.type].short, SHIFT_LABEL[o.shift] || o.shift || '', durLabel(o.duration), o.overdue ? 'Có' : 'Không',
-      o.nvName, o.nvId, o.nvPhone, o.nvType, o.partyLabel, o.partyName, o.partyPhone, o.partyAddr,
+      o.nvName, o.nvId, o.nvPhone, o.nvType, o.partyLabel, o.partyName, o.partyPhone, o.partyAddr, o.rcvAddr,
       o.retName, o.retPhone, o.retAddr, o.products, o.weight / 1000,
       o.hasCod ? o.cod : '', o.penalty, o.total]);
     const csv = '﻿' + [head, ...rows].map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -1533,6 +1548,13 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
     sel.value = cfg.nv; if (sel.value !== cfg.nv) { cfg.nv = ''; sel.value = ''; }
   }
 
+  /** Địa chỉ người nhận trên thẻ: đầy đủ / tạm (phường-quận-tỉnh) / đang chờ Tra cứu nội bộ */
+  function rcvAddrHTML(o) {
+    if (o.rcvAddr && !o.rcvPartial) return esc(o.rcvAddr);
+    const wait = tcnbAuth() ? '⏳ đang lấy số nhà từ Tra cứu nội bộ' : 'cần cấp quyền Tra cứu nội bộ để có số nhà';
+    return o.rcvAddr ? `${esc(o.rcvAddr)} <span class="mut" style="font-size:11px">(${wait})</span>` : `<span class="mut">${wait}</span>`;
+  }
+
   function cardHTML(o, i = 0) {
     const m = TYPE_META[o.type];
     const ageTag = !o.duration ? `<span class="tag s">${esc(o.status || 'Tra mã')}</span>`
@@ -1544,7 +1566,9 @@ if (location.hostname === 'tracuunoibo.ghn.vn') {
         <button class="btn cp1" data-a="one" title="Lấy lại dữ liệu mới của riêng đơn này">⟳</button></div>
       <div class="cb">
         <div class="r"><span class="k">${o.partyLabel}</span><span class="v"><b>${esc(o.partyName || '—')}</b> · ${esc(o.partyPhone || '—')}</span></div>
-        <div class="r"><span class="k">${m.party === 'receiver' ? 'Giao tới' : 'Địa chỉ'}</span><span class="v">${esc(o.partyAddr || (m.party === 'receiver' && !o.hasTrk ? (tcnbAuth() ? '⏳ Đang tra địa chỉ giao…' : 'Cần cấp quyền Tra cứu nội bộ') : '—'))}</span></div>
+        <div class="r"><span class="k">${m.party === 'receiver' ? (o.retFlow ? 'Đ/c nhận' : 'Giao tới') : 'Địa chỉ'}</span><span class="v">${
+          m.party === 'receiver' ? rcvAddrHTML(o) : esc(o.partyAddr || '—')}</span></div>
+        ${o.retFlow && m.party === 'sender' ? `<div class="r"><span class="k">Đ/c nhận</span><span class="v">${o.rcvName ? `<b>${esc(o.rcvName)}</b> · ${esc(o.rcvPhone || '—')}<br>` : ''}${rcvAddrHTML(o)}</span></div>` : ''}
         ${m.showRet && (o.retName || o.retAddr) ? `<div class="r"><span class="k">Trả về</span><span class="v"><b>${esc(o.retName || '—')}</b> · ${esc(o.retPhone || '—')}<br>${esc(o.retAddr || '—')}</span></div>` : ''}
         <div class="r"><span class="k">Sản phẩm</span><span class="v">${esc(o.products || '—')}</span></div>
         ${o.type !== 'TRANSPORT_DELIVERY' && o.weight ? `<div class="r"><span class="k">Cân nặng</span><span class="v">${kg(o.weight)}</span></div>` : ''}
